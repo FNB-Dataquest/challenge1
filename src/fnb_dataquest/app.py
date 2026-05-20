@@ -35,10 +35,10 @@ def cached_load(path: str) -> pd.DataFrame:
 
 
 def show_data_overview(df: pd.DataFrame) -> None:
-	st.subheader("Data preview")
-	st.write(df.head())
-	st.write("Columns:", list(df.columns))
-	st.write(df.describe(include="all"))
+    st.subheader("Data preview")
+    display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
+    st.write(display_df.head())
+    st.write(df.describe(include="all"))
 
 
 def research_eda_page(df: pd.DataFrame) -> None:
