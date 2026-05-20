@@ -98,6 +98,13 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 	st.header("Model Evaluation")
 	st.info("Model training is disabled in the UI. Upload predictions or a saved model.")
 
+	# Allow quick clearing of uploaded predictions and derived metrics
+	if st.button("Clear uploaded predictions and metrics", key="clear_preds_eval"):
+		for k in ("predictions", "business_metrics"):
+			st.session_state.pop(k, None)
+		st.success("Cleared predictions and business metrics from session.")
+		st.experimental_rerun()
+
 	if predictions is None:
 		st.warning("No predictions loaded. Upload a CSV with columns 'y_true' and 'y_pred'.")
 		uploaded = st.file_uploader("Upload predictions CSV", type=["csv"])
@@ -152,6 +159,34 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 				metrics_df = dashboard.compute_business_metrics(y_true.values, y_pred.values)
 				st.dataframe(metrics_df)
 				st.session_state["business_metrics"] = metrics_df
+
+				# Allow downloading the full business metrics table
+				try:
+					csv_bytes = metrics_df.to_csv(index=False).encode("utf-8")
+					st.download_button("Download business metrics CSV", data=csv_bytes, file_name="business_metrics.csv", mime="text/csv")
+				except Exception:
+					# If download button isn't available or fails, just ignore
+					pass
+
+				# Quick threshold preview inside the evaluation page
+				st.subheader("Threshold preview")
+				try:
+					thr = st.slider("Preview threshold", 0.0, 1.0, 0.5, 0.01, key="eval_preview_threshold")
+					row = metrics_df.iloc[(metrics_df['Threshold'] - thr).abs().argsort()[:1]].iloc[0]
+					summary_df = pd.DataFrame({
+						'Metric': ['Approved Loans', 'Approval Rate (%)', 'Portfolio Default Rate (%)', 'Precision (Default Detection)', 'Recall (Default Detection)', 'F1-Score'],
+						'Value': [
+							int(row['Approved Volume']),
+							f"{row['Approval Rate']*100:.2f}%",
+							f"{row['Default Rate (Risk)']*100:.2f}%",
+							f"{row['Precision']:.4f}",
+							f"{row['Recall']:.4f}",
+							f"{row['F1']:.4f}"
+						]
+					})
+					st.table(summary_df)
+				except Exception as e:
+					st.warning(f"Could not compute threshold preview: {e}")
 			except Exception as e:
 				st.warning(f"Could not compute model/business metrics: {e}")
 		else:
@@ -223,6 +258,13 @@ def main() -> None:
 		st.header("Configuration")
 		data_path = st.text_input("Dataset path", value="data/loan_book.csv")
 		page = st.radio("Page", ["Research & EDA", "Model Evaluation", "Business Dashboard"], index=0)
+
+		# Global reset control to clear predictions/business metrics and reload
+		if st.button("Clear predictions & business metrics"):
+			for k in ("predictions", "business_metrics", "loaded_df", "filtered_df"):
+				st.session_state.pop(k, None)
+			st.success("Cleared predictions, metrics and loaded data from session.")
+			st.experimental_rerun()
 
 
 	# Load data

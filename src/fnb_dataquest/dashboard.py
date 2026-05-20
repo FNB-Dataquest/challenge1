@@ -33,20 +33,6 @@ def compute_business_metrics(y_true, y_pred):
 
     metrics_df = pd.DataFrame(business_metrics)
 
-    plt.figure(figsize=(12, 6))
-    sns.lineplot(data=metrics_df, x='Approval Rate', y='Default Rate (Risk)', marker='o', color='darkblue', label='Risk-Volume Curve')
-    plt.axhline(y=0.05, color='red', linestyle='--', label='Business Risk Limit (5%)')
-
-    opt_row = metrics_df[metrics_df['Default Rate (Risk)'] <= 0.05].iloc[-1] if any(metrics_df['Default Rate (Risk)'] <= 0.05) else metrics_df.iloc[0]
-    plt.scatter(opt_row['Approval Rate'], opt_row['Default Rate (Risk)'], color='green', s=100, zorder=5, label=f'Optimal (T={opt_row["Threshold"]:.2f})')
-
-    plt.title('Risk-Volume Trade-off Dashboard')
-    plt.xlabel('Approval Rate (Volume)')
-    plt.ylabel('Observed Default Rate in Approved Portfolio')
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.show()
-
     return metrics_df
 
 
@@ -64,4 +50,4 @@ def update_dashboard(threshold, metrics_df):
             f"{row['F1']:.4f}"
         ]
     }
-    display(pd.DataFrame(summary_data))
+    return pd.DataFrame(summary_data)
