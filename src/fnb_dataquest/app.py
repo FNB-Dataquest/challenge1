@@ -278,6 +278,5 @@ def main() -> None:
 		business_dashboard_page()
 
 
-if __name__ == "__main__":
-	main()
+main()
 
