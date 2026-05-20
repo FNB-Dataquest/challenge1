@@ -103,7 +103,11 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 		for k in ("predictions", "business_metrics"):
 			st.session_state.pop(k, None)
 		st.success("Cleared predictions and business metrics from session.")
-		st.experimental_rerun()
+		try:
+			st.experimental_rerun()
+		except Exception:
+			# If rerun cannot be performed in this execution context, ignore
+			pass
 
 	if predictions is None:
 		st.warning("No predictions loaded. Upload a CSV with columns 'y_true' and 'y_pred'.")
@@ -264,7 +268,11 @@ def main() -> None:
 			for k in ("predictions", "business_metrics", "loaded_df", "filtered_df"):
 				st.session_state.pop(k, None)
 			st.success("Cleared predictions, metrics and loaded data from session.")
-			st.experimental_rerun()
+			try:
+				st.experimental_rerun()
+			except Exception:
+				# If rerun cannot be performed (import-time or other context), ignore
+				pass
 
 
 	# Load data
