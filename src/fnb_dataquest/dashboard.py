@@ -1,5 +1,3 @@
-import matplotlib.pyplot as plt
-import seaborn as sns
 import numpy as np
 import pandas as pd
 from sklearn.metrics import f1_score, precision_score, recall_score
@@ -21,15 +19,17 @@ def compute_business_metrics(y_true, y_pred):
         rec = recall_score(y_true, preds)
         f1 = f1_score(y_true, preds, zero_division=0)
 
-        business_metrics.append({
-            'Threshold': t,
-            'Approval Rate': app_rate,
-            'Default Rate (Risk)': default_rate,
-            'Approved Volume': total_approved,
-            'Precision': prec,
-            'Recall': rec,
-            'F1': f1
-        })
+        business_metrics.append(
+            {
+                "Threshold": t,
+                "Approval Rate": app_rate,
+                "Default Rate (Risk)": default_rate,
+                "Approved Volume": total_approved,
+                "Precision": prec,
+                "Recall": rec,
+                "F1": f1,
+            }
+        )
 
     metrics_df = pd.DataFrame(business_metrics)
 
@@ -37,17 +37,24 @@ def compute_business_metrics(y_true, y_pred):
 
 
 def update_dashboard(threshold, metrics_df):
-    row = metrics_df.iloc[(metrics_df['Threshold'] - threshold).abs().argsort()[:1]].iloc[0]
+    row = metrics_df.iloc[(metrics_df["Threshold"] - threshold).abs().argsort()[:1]].iloc[0]
 
     summary_data = {
-        'Metric': ['Approved Loans', 'Approval Rate (%)', 'Portfolio Default Rate (%)', 'Precision (Default Detection)', 'Recall (Default Detection)', 'F1-Score'],
-        'Value': [
+        "Metric": [
+            "Approved Loans",
+            "Approval Rate (%)",
+            "Portfolio Default Rate (%)",
+            "Precision (Default Detection)",
+            "Recall (Default Detection)",
+            "F1-Score",
+        ],
+        "Value": [
             f"{int(row['Approved Volume'])}",
-            f"{row['Approval Rate']*100:.2f}%",
-            f"{row['Default Rate (Risk)']*100:.2f}%",
+            f"{row['Approval Rate'] * 100:.2f}%",
+            f"{row['Default Rate (Risk)'] * 100:.2f}%",
             f"{row['Precision']:.4f}",
             f"{row['Recall']:.4f}",
-            f"{row['F1']:.4f}"
-        ]
+            f"{row['F1']:.4f}",
+        ],
     }
     return pd.DataFrame(summary_data)

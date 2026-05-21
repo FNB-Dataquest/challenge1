@@ -25,7 +25,9 @@ def main():
     # basic parse
     df = df.copy()
     if "application_date" in df.columns:
-        df["application_date"] = pd.to_datetime(df["application_date"], errors="coerce").dt.date.astype(str)
+        df["application_date"] = pd.to_datetime(
+            df["application_date"], errors="coerce"
+        ).dt.date.astype(str)
 
     if "set" not in df.columns:
         raise SystemExit("Dataset missing 'set' column; cannot split train/test")
@@ -44,7 +46,13 @@ def main():
     preds["y_pred"] = list(y_pred_v5)
 
     # select minimal columns to save
-    out = preds[[c for c in ["applicant_id_hash", "application_date", "set", "y_true", "y_pred"] if c in preds.columns]]
+    out = preds[
+        [
+            c
+            for c in ["applicant_id_hash", "application_date", "set", "y_true", "y_pred"]
+            if c in preds.columns
+        ]
+    ]
     out.to_csv(OUT_PATH, index=False)
     print(f"Saved predictions to {OUT_PATH}")
 

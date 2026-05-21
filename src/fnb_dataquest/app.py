@@ -18,465 +18,525 @@ from typing import Optional
 
 import matplotlib.pyplot as plt
 import pandas as pd
-import streamlit as st
 import seaborn as sns
-from sklearn.metrics import roc_auc_score, precision_score, recall_score, f1_score, confusion_matrix
+import streamlit as st
+from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
 
+from fnb_dataquest import dashboard, eda
 from fnb_dataquest.data import load_data
-from fnb_dataquest import eda
-from fnb_dataquest import dashboard
 from fnb_dataquest.model import train_model
-
 
 st.set_page_config(page_title="Loan Risk Dashboard", layout="wide")
 
 
 @st.cache_data
 def cached_load(path: str) -> pd.DataFrame:
-	return load_data(path)
+    return load_data(path)
 
 
 def show_data_overview(df: pd.DataFrame) -> None:
-	st.subheader("Data preview")
-	display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
-	# Labeled views for clarity
-	st.markdown("**Sample rows (first 5)**")
-	try:
-		st.dataframe(display_df.head())
-	except Exception:
-		st.write(display_df.head())
+    st.subheader("Data preview")
+    display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
+    # Labeled views for clarity
+    st.markdown("**Sample rows (first 5)**")
+    try:
+        st.dataframe(display_df.head())
+    except Exception:
+        st.write(display_df.head())
 
-	st.markdown("**Summary statistics**")
-	try:
-		# transpose to improve readability for wide tables
-		st.dataframe(df.describe(include="all").T)
-	except Exception:
-		st.write(df.describe(include="all"))
+    st.markdown("**Summary statistics**")
+    try:
+        # transpose to improve readability for wide tables
+        st.dataframe(df.describe(include="all").T)
+    except Exception:
+        st.write(df.describe(include="all"))
 
 
 def _parse_application_dates(df: pd.DataFrame) -> pd.DataFrame:
-	"""Ensure dataset has a datetime column `application_date_dt` for filtering."""
-	if df is None or "application_date" not in df.columns:
-		return df
-	try:
-		df = df.copy()
-		df["application_date_dt"] = pd.to_datetime(df["application_date"], errors="coerce")
-	except Exception:
-		# best-effort: create empty column if parsing fails
-		df["application_date_dt"] = pd.NaT
-	return df
+    """Ensure dataset has a datetime column `application_date_dt` for filtering."""
+    if df is None or "application_date" not in df.columns:
+        return df
+    try:
+        df = df.copy()
+        df["application_date_dt"] = pd.to_datetime(df["application_date"], errors="coerce")
+    except Exception:
+        # best-effort: create empty column if parsing fails
+        df["application_date_dt"] = pd.NaT
+    return df
 
 
 # choose a Streamlit caching decorator (resource preferred)
 _st_cache = getattr(st, "cache_resource", getattr(st, "cache_data", None))
 
 if _st_cache is None:
-	def _noop_cache(fn):
-		return fn
-	_st_cache = _noop_cache
+
+    def _noop_cache(fn):
+        return fn
+
+    _st_cache = _noop_cache
 
 
 def research_eda_page(df: pd.DataFrame) -> None:
-	st.header("Research & EDA")
+    st.header("Research & EDA")
 
-	cols = [c for c in df.columns if c not in ("applicant_id_hash", "application_date")]
-	feature = st.selectbox("Select feature to inspect", options=cols)
+    cols = [c for c in df.columns if c not in ("applicant_id_hash", "application_date")]
+    feature = st.selectbox("Select feature to inspect", options=cols)
 
-	st.markdown("### Target distribution")
-	eda.plot_target_distribution(df)
-	st.pyplot(plt.gcf())
-	plt.clf()
-	st.markdown("**What this shows:** Distribution of default vs non-default cases. Helps assess class imbalance and the baseline default rate used when interpreting model performance and thresholds.")
+    st.markdown("### Detailed WoE/IV for selected feature")
+    try:
+        eda.plot_eda_dashboard(df, feature)
+        st.pyplot(plt.gcf())
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not render WoE/IV plot for {feature}: {e}")
+    st.markdown(
+        "**What this shows:** Weight-of-Evidence (WoE) per bin with IV contribution. Reveals how risk varies across bins and helps validate binning choices."
+    )
 
-	st.markdown("### IV ranking")
-	try:
-		eda.plot_iv_ranking(df)
-		st.pyplot(plt.gcf())
-		plt.clf()
-	except Exception as e:
-		st.warning(f"Could not compute IV ranking: {e}")
-	st.markdown("**What this shows:** Features ranked by Information Value (IV). Use this to prioritize predictive features and spot weak predictors.")
+    st.markdown("### Target distribution")
+    eda.plot_target_distribution(df)
+    st.pyplot(plt.gcf())
+    plt.clf()
+    st.markdown(
+        "**What this shows:** Distribution of default vs non-default cases. Helps assess class imbalance and the baseline default rate used when interpreting model performance and thresholds."
+    )
 
-	st.markdown("### Detailed WoE/IV for selected feature")
-	try:
-		eda.plot_eda_dashboard(df, feature)
-		st.pyplot(plt.gcf())
-		plt.clf()
-	except Exception as e:
-		st.warning(f"Could not render WoE/IV plot for {feature}: {e}")
-	st.markdown("**What this shows:** Weight-of-Evidence (WoE) per bin with IV contribution. Reveals how risk varies across bins and helps validate binning choices.")
+    st.markdown("### IV ranking")
+    try:
+        eda.plot_iv_ranking(df)
+        st.pyplot(plt.gcf())
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not compute IV ranking: {e}")
+    st.markdown(
+        "**What this shows:** Features ranked by Information Value (IV). Use this to prioritize predictive features and spot weak predictors."
+    )
 
-	# Continuous by target
-	st.markdown("### Continuous features by target")
-	cont_cols = [c for c in df.select_dtypes(include=["number"]).columns if c not in ("default_flag",)]
-	if cont_cols:
-		f1 = st.selectbox("Feature 1", options=cont_cols, index=0)
-		f2 = st.selectbox("Feature 2", options=cont_cols, index=min(1, len(cont_cols)-1))
-		try:
-			eda.plot_continuous_by_target(df, feature1=f1, feature2=f2)
-			st.pyplot(plt.gcf())
-			plt.clf()
-		except Exception as e:
-			st.warning(f"Could not render continuous by target plots: {e}")
-		st.markdown("**What this shows:** Distributions of numeric features split by target. Highlights separation, outliers, and discriminatory power of features.")
+    # Continuous by target
+    st.markdown("### Continuous features by target")
+    cont_cols = [
+        c for c in df.select_dtypes(include=["number"]).columns if c not in ("default_flag",)
+    ]
+    if cont_cols:
+        f1 = st.selectbox("Feature 1", options=cont_cols, index=0)
+        f2 = st.selectbox("Feature 2", options=cont_cols, index=min(1, len(cont_cols) - 1))
+        try:
+            eda.plot_continuous_by_target(df, feature1=f1, feature2=f2)
+            st.pyplot(plt.gcf())
+            plt.clf()
+        except Exception as e:
+            st.warning(f"Could not render continuous by target plots: {e}")
+        st.markdown(
+            "**What this shows:** Distributions of numeric features split by target. Highlights separation, outliers, and discriminatory power of features."
+        )
 
-	# WoE trends for multiple features
-	st.markdown("### WoE trends")
-	default_trend_feats = [c for c in ["credit_utilisation_pct", "num_hard_inquiries_6mo", "annual_income", "interest_rate"] if c in df.columns]
-	trend_feats = st.multiselect("Select features for WoE trends", options=[c for c in cols], default=default_trend_feats)
-	if trend_feats:
-		try:
-			eda.plot_woe_trends(df, features=trend_feats)
-			st.pyplot(plt.gcf())
-			plt.clf()
-		except Exception as e:
-			st.warning(f"Could not render WoE trends: {e}")
-		st.markdown("**What this shows:** WoE trends across groups or time. Useful to spot drift or changing risk profiles for monitoring.")
+    # WoE trends for multiple features
+    st.markdown("### WoE trends")
+    default_trend_feats = [
+        c
+        for c in [
+            "credit_utilisation_pct",
+            "num_hard_inquiries_6mo",
+            "annual_income",
+            "interest_rate",
+        ]
+        if c in df.columns
+    ]
+    trend_feats = st.multiselect(
+        "Select features for WoE trends", options=[c for c in cols], default=default_trend_feats
+    )
+    if trend_feats:
+        try:
+            eda.plot_woe_trends(df, features=trend_feats)
+            st.pyplot(plt.gcf())
+            plt.clf()
+        except Exception as e:
+            st.warning(f"Could not render WoE trends: {e}")
+        st.markdown(
+            "**What this shows:** WoE trends across groups or time. Useful to spot drift or changing risk profiles for monitoring."
+        )
 
 
 def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
-	st.header("Model Evaluation")
-	st.info("Model training is disabled in the UI. The app will auto-generate predictions if none are present.")
+    st.header("Model Evaluation")
+    st.info(
+        "Model training is disabled in the UI. The app will auto-generate predictions if none are present."
+    )
 
-	# Allow quick clearing of predictions and derived metrics
-	if st.button("Clear predictions and metrics", key="clear_preds_eval"):
-		for k in ("predictions", "business_metrics"):
-			st.session_state.pop(k, None)
-		st.success("Cleared predictions and business metrics from session.")
-		try:
-			st.experimental_rerun()
-		except Exception:
-			# If rerun cannot be performed in this execution context, ignore
-			pass
+    # Allow quick clearing of predictions and derived metrics
+    if st.button("Clear predictions and metrics", key="clear_preds_eval"):
+        for k in ("predictions", "business_metrics"):
+            st.session_state.pop(k, None)
+        st.success("Cleared predictions and business metrics from session.")
+        try:
+            st.experimental_rerun()
+        except Exception:
+            # If rerun cannot be performed in this execution context, ignore
+            pass
 
-	if predictions is None:
-		st.info("No predictions available yet. The app will generate them automatically when data is loaded. Use 'Recompute predictions' to force regeneration.")
-		return
+    if predictions is None:
+        st.info(
+            "No predictions available yet. The app will generate them automatically when data is loaded. Use 'Recompute predictions' to force regeneration."
+        )
+        return
 
-	if predictions is not None:
-		if "y_true" in predictions.columns and "y_pred" in predictions.columns:
-			y_true = predictions["y_true"]
-			y_pred = predictions["y_pred"]
+    if predictions is not None:
+        if "y_true" in predictions.columns and "y_pred" in predictions.columns:
+            y_true = predictions["y_true"]
+            y_pred = predictions["y_pred"]
 
-			st.subheader("Predicted probability separation")
-			try:
-				eda.plot_predicted_probability_distribution(y_true, y_pred)
-				st.pyplot(plt.gcf())
-				plt.clf()
-			except Exception as e:
-				st.warning(f"Could not render probability distribution: {e}")
-			st.markdown("**What this shows:** Distribution of predicted probabilities for defaults vs non-defaults. Strong separation indicates good discrimination.")
+            st.subheader("Predicted probability separation")
+            try:
+                eda.plot_predicted_probability_distribution(y_true, y_pred)
+                st.pyplot(plt.gcf())
+                plt.clf()
+            except Exception as e:
+                st.warning(f"Could not render probability distribution: {e}")
+            st.markdown(
+                "**What this shows:** Distribution of predicted probabilities for defaults vs non-defaults. Strong separation indicates good discrimination."
+            )
 
-			st.subheader("Gain and Lift")
-			try:
-				eda.plot_gain_lift(y_true, y_pred)
-				st.pyplot(plt.gcf())
-				plt.clf()
-			except Exception as e:
-				st.warning(f"Could not render gain/lift: {e}")
-			st.markdown("**What this shows:** Cumulative gain and lift by score decile. Quantifies how much better targeting the top scores is versus random.")
+            st.subheader("Gain and Lift")
+            try:
+                eda.plot_gain_lift(y_true, y_pred)
+                st.pyplot(plt.gcf())
+                plt.clf()
+            except Exception as e:
+                st.warning(f"Could not render gain/lift: {e}")
+            st.markdown(
+                "**What this shows:** Cumulative gain and lift by score decile. Quantifies how much better targeting the top scores is versus random."
+            )
 
-			st.subheader("Model metrics")
-			try:
-				auc = roc_auc_score(y_true, y_pred)
-				st.metric("ROC AUC", f"{auc:.4f}")
+            st.subheader("Model metrics")
+            try:
+                auc = roc_auc_score(y_true, y_pred)
+                st.metric("ROC AUC", f"{auc:.4f}")
 
-				# default threshold metrics at 0.5
-				preds = (y_pred >= 0.5).astype(int)
-				prec = precision_score(y_true, preds, zero_division=0)
-				rec = recall_score(y_true, preds)
-				f1 = f1_score(y_true, preds, zero_division=0)
-				cm = confusion_matrix(y_true, preds)
+                # default threshold metrics at 0.5
+                preds = (y_pred >= 0.5).astype(int)
+                prec = precision_score(y_true, preds, zero_division=0)
+                rec = recall_score(y_true, preds)
+                f1 = f1_score(y_true, preds, zero_division=0)
+                cm = confusion_matrix(y_true, preds)
 
-				st.write("Precision", f"{prec:.4f}")
-				st.write("Recall", f"{rec:.4f}")
-				st.write("F1", f"{f1:.4f}")
-				st.write("Confusion matrix")
-				st.write(cm)
+                st.write("Precision", f"{prec:.4f}")
+                st.write("Recall", f"{rec:.4f}")
+                st.write("F1", f"{f1:.4f}")
+                st.write("Confusion matrix")
+                st.write(cm)
 
-				st.subheader("Compute business metrics")
-				metrics_df = dashboard.compute_business_metrics(y_true.values, y_pred.values)
-				st.dataframe(metrics_df)
-				st.session_state["business_metrics"] = metrics_df
+                st.subheader("Compute business metrics")
+                metrics_df = dashboard.compute_business_metrics(y_true.values, y_pred.values)
+                st.dataframe(metrics_df)
+                st.session_state["business_metrics"] = metrics_df
 
-				# If a recent X_train WOE matrix exists in session, render the WoE correlation heatmap
-				Xtrain_woe = st.session_state.get("last_X_train_woe")
-				if Xtrain_woe is not None:
-					st.subheader("WoE Correlation Heatmap")
-					try:
-						fig, ax = plt.subplots(figsize=(14, 10))
-						corr_matrix = Xtrain_woe.corr()
-						sns.heatmap(corr_matrix, annot=True, fmt='.2f', cmap='coolwarm', center=0, ax=ax)
-						ax.set_title('Correlation Heatmap of WoE-Encoded Features')
-						st.pyplot(fig)
-						plt.clf()
-					except Exception as e:
-						st.warning(f"Could not render WoE correlation heatmap: {e}")
-					st.markdown("**What this shows:** Correlation between WoE-encoded features. Use this to detect multicollinearity and redundant predictors.")
+                # If a recent X_train WOE matrix exists in session, render the WoE correlation heatmap
+                Xtrain_woe = st.session_state.get("last_X_train_woe")
+                if Xtrain_woe is not None:
+                    st.subheader("WoE Correlation Heatmap")
+                    try:
+                        fig, ax = plt.subplots(figsize=(14, 10))
+                        corr_matrix = Xtrain_woe.corr()
+                        sns.heatmap(
+                            corr_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0, ax=ax
+                        )
+                        ax.set_title("Correlation Heatmap of WoE-Encoded Features")
+                        st.pyplot(fig)
+                        plt.clf()
+                    except Exception as e:
+                        st.warning(f"Could not render WoE correlation heatmap: {e}")
+                    st.markdown(
+                        "**What this shows:** Correlation between WoE-encoded features. Use this to detect multicollinearity and redundant predictors."
+                    )
 
-				# Allow downloading the full business metrics table
-				try:
-					csv_bytes = metrics_df.to_csv(index=False).encode("utf-8")
-					st.download_button("Download business metrics CSV", data=csv_bytes, file_name="business_metrics.csv", mime="text/csv")
-				except Exception:
-					# If download button isn't available or fails, just ignore
-					pass
+                # Allow downloading the full business metrics table
+                try:
+                    csv_bytes = metrics_df.to_csv(index=False).encode("utf-8")
+                    st.download_button(
+                        "Download business metrics CSV",
+                        data=csv_bytes,
+                        file_name="business_metrics.csv",
+                        mime="text/csv",
+                    )
+                except Exception:
+                    # If download button isn't available or fails, just ignore
+                    pass
 
-				# Quick threshold preview inside the evaluation page
-				st.subheader("Threshold preview")
-				try:
-					thr = st.slider("Preview threshold", 0.0, 1.0, 0.5, 0.01, key="eval_preview_threshold")
-					row = metrics_df.iloc[(metrics_df['Threshold'] - thr).abs().argsort()[:1]].iloc[0]
-					summary_df = pd.DataFrame({
-						'Metric': ['Approved Loans', 'Approval Rate (%)', 'Portfolio Default Rate (%)', 'Precision (Default Detection)', 'Recall (Default Detection)', 'F1-Score'],
-						'Value': [
-							int(row['Approved Volume']),
-							f"{row['Approval Rate']*100:.2f}%",
-							f"{row['Default Rate (Risk)']*100:.2f}%",
-							f"{row['Precision']:.4f}",
-							f"{row['Recall']:.4f}",
-							f"{row['F1']:.4f}"
-						]
-					})
-					st.table(summary_df)
-				except Exception as e:
-					st.warning(f"Could not compute threshold preview: {e}")
-			except Exception as e:
-				st.warning(f"Could not compute model/business metrics: {e}")
-		else:
-			st.error("Uploaded predictions CSV must contain 'y_true' and 'y_pred' columns.")
+                # Quick threshold preview inside the evaluation page
+                st.subheader("Threshold preview")
+                try:
+                    thr = st.slider(
+                        "Preview threshold", 0.0, 1.0, 0.5, 0.01, key="eval_preview_threshold"
+                    )
+                    summary_df = dashboard.update_dashboard(thr, metrics_df)
+                    st.table(summary_df)
+                except Exception as e:
+                    st.warning(f"Could not compute threshold preview: {e}")
+            except Exception as e:
+                st.warning(f"Could not compute model/business metrics: {e}")
+        else:
+            st.error("Uploaded predictions CSV must contain 'y_true' and 'y_pred' columns.")
 
 
 def business_dashboard_page() -> None:
-	st.header("Business Dashboard")
+    st.header("Business Dashboard")
 
-	metrics_df = st.session_state.get("business_metrics")
-	if metrics_df is None:
-		st.warning("No business metrics available. Load predictions on the Model Evaluation page first.")
-		return
+    metrics_df = st.session_state.get("business_metrics")
+    if metrics_df is None:
+        st.warning(
+            "No business metrics available. Load predictions on the Model Evaluation page first."
+        )
+        return
 
-	threshold = st.slider("Select rejection threshold (predicted probability)", 0.0, 1.0, 0.5, 0.01)
-	st.write("Selected threshold:", threshold)
+    threshold = st.slider("Select rejection threshold (predicted probability)", 0.0, 1.0, 0.5, 0.01)
+    st.write("Selected threshold:", threshold)
 
-	try:
-		# find nearest threshold row and display summary
-		row = metrics_df.iloc[(metrics_df['Threshold'] - threshold).abs().argsort()[:1]].iloc[0]
+    try:
+        summary_df = dashboard.update_dashboard(threshold, metrics_df)
 
-		summary_df = pd.DataFrame({
-			'Metric': ['Approved Loans', 'Approval Rate (%)', 'Portfolio Default Rate (%)', 'Precision (Default Detection)', 'Recall (Default Detection)', 'F1-Score'],
-			'Value': [
-				int(row['Approved Volume']),
-				f"{row['Approval Rate']*100:.2f}%",
-				f"{row['Default Rate (Risk)']*100:.2f}%",
-				f"{row['Precision']:.4f}",
-				f"{row['Recall']:.4f}",
-				f"{row['F1']:.4f}"
-			]
-		})
+        st.subheader("Portfolio summary at selected threshold")
+        st.table(summary_df)
 
-		st.subheader("Portfolio summary at selected threshold")
-		st.table(summary_df)
+        # Find nearest row for scatter highlight
+        row = metrics_df.iloc[(metrics_df["Threshold"] - threshold).abs().argsort()[:1]].iloc[0]
 
-		# Plot risk-volume curve from metrics_df
-		fig, ax = plt.subplots(figsize=(10, 5))
-		ax.plot(metrics_df['Approval Rate'], metrics_df['Default Rate (Risk)'], marker='o', color='darkblue')
-		ax.axhline(y=0.05, color='red', linestyle='--')
-		ax.scatter(row['Approval Rate'], row['Default Rate (Risk)'], color='green', s=100, zorder=5)
-		ax.set_title('Risk-Volume Curve')
-		ax.set_xlabel('Approval Rate (Volume)')
-		ax.set_ylabel('Observed Default Rate in Approved Portfolio')
-		ax.grid(True, alpha=0.3)
-		st.pyplot(fig)
-		plt.clf()
-	except Exception as e:
-		st.warning(f"Could not update dashboard summary: {e}")
-	st.markdown("**What this shows:** Risk–volume curve showing approval rate vs observed default rate. Helps choose operational thresholds balancing growth and portfolio risk.")
+        # Plot risk-volume curve from metrics_df
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot(
+            metrics_df["Approval Rate"],
+            metrics_df["Default Rate (Risk)"],
+            marker="o",
+            color="darkblue",
+        )
+        ax.axhline(y=0.05, color="red", linestyle="--")
+        ax.scatter(row["Approval Rate"], row["Default Rate (Risk)"], color="green", s=100, zorder=5)
+        ax.set_title("Risk-Volume Curve")
+        ax.set_xlabel("Approval Rate (Volume)")
+        ax.set_ylabel("Observed Default Rate in Approved Portfolio")
+        ax.grid(True, alpha=0.3)
+        st.pyplot(fig)
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not update dashboard summary: {e}")
+    st.markdown(
+        "**What this shows:** Risk–volume curve showing approval rate vs observed default rate. Helps choose operational thresholds balancing growth and portfolio risk."
+    )
 
-	st.markdown("### Regional risk")
-	try:
-		# attempt to read original dataframe from session to produce regional risk
-		df = st.session_state.get("loaded_df")
-		if df is not None and "region" in df.columns:
-			eda.plot_regional_risk(df)
-			st.pyplot(plt.gcf())
-			plt.clf()
-		else:
-			st.info("Original data not available or missing 'region' column.")
-		st.markdown("**What this shows:** Default rates by region. Identifies geographic areas with higher or lower risk for targeted actions.")
-	except Exception as e:
-		st.warning(f"Could not render regional risk: {e}")
+    st.markdown("### Regional risk")
+    try:
+        # attempt to read original dataframe from session to produce regional risk
+        df = st.session_state.get("loaded_df")
+        if df is not None and "region" in df.columns:
+            eda.plot_regional_risk(df)
+            st.pyplot(plt.gcf())
+            plt.clf()
+        else:
+            st.info("Original data not available or missing 'region' column.")
+        st.markdown(
+            "**What this shows:** Default rates by region. Identifies geographic areas with higher or lower risk for targeted actions."
+        )
+    except Exception as e:
+        st.warning(f"Could not render regional risk: {e}")
 
 
 def main() -> None:
-	st.title("Loan Risk Dashboard")
+    st.title("Loan Risk Dashboard")
 
-	with st.sidebar:
-		st.header("Configuration")
-		data_path = st.text_input("Dataset path", value="data/loan_book.csv")
-		page = st.radio("Page", ["Research & EDA", "Model Evaluation", "Business Dashboard"], index=0)
+    with st.sidebar:
+        st.header("Configuration")
+        data_path = st.text_input("Dataset path", value="data/loan_book.csv")
+        page = st.radio(
+            "Page", ["Research & EDA", "Model Evaluation", "Business Dashboard"], index=0
+        )
 
-		# quick controls for auto-generation of predictions
-		# Auto-generate predictions by default (no toggle provided)
+        # quick controls for auto-generation of predictions
+        # Auto-generate predictions by default (no toggle provided)
 
-		# (Removed manual clear button — platform auto-manages predictions and metrics)
+        # (Removed manual clear button — platform auto-manages predictions and metrics)
 
+    # Load data
+    df = None
+    try:
+        if os.path.exists(data_path):
+            df = cached_load(data_path)
+            # parse application dates for filtering and store parsed copy
+            df = _parse_application_dates(df)
+            st.session_state["loaded_df"] = df
+        else:
+            st.warning(f"Dataset not found at {data_path}. Please adjust the path.")
+    except Exception as e:
+        st.error(f"Failed to load data: {e}")
 
-	# Load data
-	df = None
-	try:
-		if os.path.exists(data_path):
-			df = cached_load(data_path)
-			# parse application dates for filtering and store parsed copy
-			df = _parse_application_dates(df)
-			st.session_state["loaded_df"] = df
-		else:
-			st.warning(f"Dataset not found at {data_path}. Please adjust the path.")
-	except Exception as e:
-		st.error(f"Failed to load data: {e}")
+    if df is not None:
+        show_data_overview(df)
 
-	if df is not None:
-		show_data_overview(df)
+        # Sidebar filters that depend on the loaded dataframe
+        st.sidebar.markdown("### Filters")
+        max_n = len(df)
+        min_sample = 100 if max_n >= 100 else 1
+        sample_n = st.sidebar.slider(
+            "Sample size",
+            min_value=min_sample,
+            max_value=max_n,
+            value=min(max_n, 5000),
+            step=max(1, max_n // 50),
+        )
 
-		# Sidebar filters that depend on the loaded dataframe
-		st.sidebar.markdown("### Filters")
-		max_n = len(df)
-		min_sample = 100 if max_n >= 100 else 1
-		sample_n = st.sidebar.slider("Sample size", min_value=min_sample, max_value=max_n, value=min(max_n, 5000), step=max(1, max_n // 50))
+        if "region" in df.columns:
+            regions = st.sidebar.multiselect(
+                "Region filter",
+                options=sorted(df["region"].dropna().unique()),
+                default=sorted(df["region"].dropna().unique()),
+            )
+        else:
+            regions = None
 
-		if "region" in df.columns:
-			regions = st.sidebar.multiselect("Region filter", options=sorted(df["region"].dropna().unique()), default=sorted(df["region"].dropna().unique()))
-		else:
-			regions = None
+        # Evaluation date range selection (uses parsed application_date_dt)
+        if "application_date_dt" in df.columns and df["application_date_dt"].notna().any():
+            min_date = df["application_date_dt"].min().date()
+            max_date = df["application_date_dt"].max().date()
+            try:
+                eval_range = st.sidebar.date_input(
+                    "Evaluation date range", value=(min_date, max_date)
+                )
+            except Exception:
+                # fallback to single date selection if tuple not supported
+                eval_range = st.sidebar.date_input("Evaluation date range", value=min_date)
+        else:
+            eval_range = None
 
-		# Evaluation date range selection (uses parsed application_date_dt)
-		if "application_date_dt" in df.columns and df["application_date_dt"].notna().any():
-			min_date = df["application_date_dt"].min().date()
-			max_date = df["application_date_dt"].max().date()
-			try:
-				eval_range = st.sidebar.date_input("Evaluation date range", value=(min_date, max_date))
-			except Exception:
-				# fallback to single date selection if tuple not supported
-				eval_range = st.sidebar.date_input("Evaluation date range", value=min_date)
-		else:
-			eval_range = None
+        # Apply filters
+        filtered = df
+        if regions:
+            filtered = filtered[filtered["region"].isin(regions)]
+        if sample_n and sample_n < len(filtered):
+            filtered = filtered.sample(n=sample_n, random_state=42)
 
-		# Apply filters
-		filtered = df
-		if regions:
-			filtered = filtered[filtered["region"].isin(regions)]
-		if sample_n and sample_n < len(filtered):
-			filtered = filtered.sample(n=sample_n, random_state=42)
+        st.session_state["filtered_df"] = filtered
+    else:
+        st.session_state.pop("filtered_df", None)
 
-		st.session_state["filtered_df"] = filtered
-	else:
-		st.session_state.pop("filtered_df", None)
+    # Predictions object is optional; user may upload on Model Evaluation page
+    predictions = st.session_state.get("predictions")
 
-	# Predictions object is optional; user may upload on Model Evaluation page
-	predictions = st.session_state.get("predictions")
+    # If no predictions in session, prefer loading a precomputed CSV from data/
+    if predictions is None:
+        precomputed_candidates = ["data/predictions.csv", "data/model_predictions.csv"]
+        for p in precomputed_candidates:
+            if os.path.exists(p):
+                try:
+                    pre = pd.read_csv(p)
+                    # ensure date parsing as well
+                    if "application_date" in pre.columns:
+                        pre["application_date_dt"] = pd.to_datetime(
+                            pre["application_date"], errors="coerce"
+                        )
+                    st.session_state["predictions"] = pre
+                    predictions = pre
+                    st.info(f"Loaded precomputed predictions from {p}")
+                except Exception:
+                    # ignore load failure and continue
+                    pass
+            if predictions is not None:
+                break
 
-	# If no predictions in session, prefer loading a precomputed CSV from data/
-	if predictions is None:
-		precomputed_candidates = ["data/predictions.csv", "data/model_predictions.csv"]
-		for p in precomputed_candidates:
-			if os.path.exists(p):
-				try:
-					pre = pd.read_csv(p)
-					# ensure date parsing as well
-					if "application_date" in pre.columns:
-						pre["application_date_dt"] = pd.to_datetime(pre["application_date"], errors="coerce")
-					st.session_state["predictions"] = pre
-					predictions = pre
-					st.info(f"Loaded precomputed predictions from {p}")
-				except Exception:
-					# ignore load failure and continue
-					pass
-			if predictions is not None:
-				break
+    # If still no predictions, attempt runtime training (auto-generate by default)
+    if predictions is None:
+        loaded = st.session_state.get("loaded_df")
+        if loaded is None:
+            # nothing we can do
+            pass
+        else:
+            # require 'set' column to split train/test
+            if "set" not in loaded.columns:
+                st.info("Dataset missing 'set' column; cannot auto-generate predictions.")
+            else:
+                # build train/test and apply date range filter to test
+                train_df = loaded[loaded["set"] == "train"].copy()
+                test_df = loaded[loaded["set"] == "test"].copy()
+                # apply date filter if provided
+                if eval_range is not None:
+                    try:
+                        if isinstance(eval_range, tuple) or isinstance(eval_range, list):
+                            start, end = eval_range
+                        else:
+                            start = eval_range
+                            end = eval_range
+                        start_ts = pd.to_datetime(start)
+                        end_ts = pd.to_datetime(end)
+                        mask = (test_df["application_date_dt"] >= pd.Timestamp(start_ts)) & (
+                            test_df["application_date_dt"] <= pd.Timestamp(end_ts)
+                        )
+                        test_df = test_df.loc[mask].copy()
+                    except Exception:
+                        # if filtering fails, keep full test set
+                        pass
+                if len(test_df) == 0:
+                    st.info(
+                        "No test rows found for the selected evaluation range; cannot auto-generate predictions."
+                    )
+                else:
+                    # call cached training/prediction helper
+                    @_st_cache
+                    def _cached_train_and_predict(
+                        train_df_inner: pd.DataFrame,
+                        test_df_inner: pd.DataFrame,
+                        _invalidate: int = 0,
+                    ):
+                        # delegate to model.train_model and construct a predictions DataFrame
+                        m, Xtr, Xte, y_test, y_pred, feats = train_model(
+                            train_df_inner, test_df_inner
+                        )
+                        preds = test_df_inner.reset_index(drop=True).copy()
+                        # align true labels
+                        try:
+                            preds["y_true"] = pd.Series(y_test).reset_index(drop=True).values
+                        except Exception:
+                            # fallback if y_test is numpy
+                            preds["y_true"] = list(y_test)
+                        preds["y_pred"] = list(y_pred)
+                        # return both predictions and X_train for WoE heatmap
+                        return preds, Xtr
 
-	# If still no predictions, attempt runtime training (auto-generate by default)
-	if predictions is None:
-		loaded = st.session_state.get("loaded_df")
-		if loaded is None:
-			# nothing we can do
-			pass
-		else:
-			# require 'set' column to split train/test
-			if "set" not in loaded.columns:
-				st.info("Dataset missing 'set' column; cannot auto-generate predictions.")
-			else:
-				# build train/test and apply date range filter to test
-				train_df = loaded[loaded["set"] == "train"].copy()
-				test_df = loaded[loaded["set"] == "test"].copy()
-				# apply date filter if provided
-				if eval_range is not None:
-					try:
-						if isinstance(eval_range, tuple) or isinstance(eval_range, list):
-							start, end = eval_range
-						else:
-							start = eval_range
-							end = eval_range
-						start_ts = pd.to_datetime(start)
-						end_ts = pd.to_datetime(end)
-						mask = (test_df["application_date_dt"] >= pd.Timestamp(start_ts)) & (test_df["application_date_dt"] <= pd.Timestamp(end_ts))
-						test_df = test_df.loc[mask].copy()
-					except Exception:
-						# if filtering fails, keep full test set
-						pass
-				if len(test_df) == 0:
-					st.info("No test rows found for the selected evaluation range; cannot auto-generate predictions.")
-				else:
-					# call cached training/prediction helper
-					@_st_cache
-					def _cached_train_and_predict(train_df_inner: pd.DataFrame, test_df_inner: pd.DataFrame, _invalidate: int = 0):
-						# delegate to model.train_model and construct a predictions DataFrame
-						m, Xtr, Xte, y_test, y_pred, feats = train_model(train_df_inner, test_df_inner)
-						preds = test_df_inner.reset_index(drop=True).copy()
-						# align true labels
-						try:
-							preds["y_true"] = pd.Series(y_test).reset_index(drop=True).values
-						except Exception:
-							# fallback if y_test is numpy
-							preds["y_true"] = list(y_test)
-						preds["y_pred"] = list(y_pred)
-						# return both predictions and X_train for WoE heatmap
-						return preds, Xtr
+                    invalidate = 0
+                    try:
+                        predictions_df, X_train_woe = _cached_train_and_predict(
+                            train_df, test_df, invalidate
+                        )
+                    except Exception as e:
+                        st.warning(f"Auto-generation of predictions failed: {e}")
+                        predictions_df = None
+                        X_train_woe = None
+                    if predictions_df is not None:
+                        st.session_state["predictions"] = predictions_df
+                        predictions = predictions_df
+                        # persist X_train WOE encodings for heatmap
+                        try:
+                            st.session_state["last_X_train_woe"] = X_train_woe
+                        except Exception:
+                            pass
+                        # compute business metrics and persist
+                        try:
+                            bm = dashboard.compute_business_metrics(
+                                predictions_df["y_true"].values, predictions_df["y_pred"].values
+                            )
+                            st.session_state["business_metrics"] = bm
+                        except Exception:
+                            # ignore business metric failures here
+                            pass
 
-					invalidate = 0
-					try:
-						predictions_df, X_train_woe = _cached_train_and_predict(train_df, test_df, invalidate)
-					except Exception as e:
-						st.warning(f"Auto-generation of predictions failed: {e}")
-						predictions_df = None
-						X_train_woe = None
-					if predictions_df is not None:
-						st.session_state["predictions"] = predictions_df
-						predictions = predictions_df
-						# persist X_train WOE encodings for heatmap
-						try:
-							st.session_state["last_X_train_woe"] = X_train_woe
-						except Exception:
-							pass
-						# compute business metrics and persist
-						try:
-							bm = dashboard.compute_business_metrics(predictions_df["y_true"].values, predictions_df["y_pred"].values)
-							st.session_state["business_metrics"] = bm
-						except Exception:
-							# ignore business metric failures here
-							pass
+    # Avoid evaluating a DataFrame's truth value; prefer explicit None check
+    df_for_pages = st.session_state.get("filtered_df", df)
 
-	# Avoid evaluating a DataFrame's truth value; prefer explicit None check
-	df_for_pages = st.session_state.get("filtered_df", df)
-
-	if page == "Research & EDA":
-		if df_for_pages is None:
-			st.warning("Load dataset to use Research & EDA page.")
-		else:
-			research_eda_page(df_for_pages)
-	elif page == "Model Evaluation":
-		model_evaluation_page(predictions)
-	elif page == "Business Dashboard":
-		business_dashboard_page()
+    if page == "Research & EDA":
+        if df_for_pages is None:
+            st.warning("Load dataset to use Research & EDA page.")
+        else:
+            research_eda_page(df_for_pages)
+    elif page == "Model Evaluation":
+        model_evaluation_page(predictions)
+    elif page == "Business Dashboard":
+        business_dashboard_page()
 
 
 main()
-
