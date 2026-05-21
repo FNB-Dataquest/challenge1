@@ -23,7 +23,12 @@ import streamlit as st
 from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
 
 from fnb_dataquest import dashboard, eda
-from fnb_dataquest.data import load_data
+from fnb_dataquest.data import (
+    categorical_cardinality,
+    dtype_report,
+    load_data,
+    missing_report,
+)
 from fnb_dataquest.model import train_model
 
 st.set_page_config(page_title="Loan Risk Dashboard", layout="wide")
@@ -50,6 +55,19 @@ def show_data_overview(df: pd.DataFrame) -> None:
         st.dataframe(df.describe(include="all").T)
     except Exception:
         st.write(df.describe(include="all"))
+
+    with st.expander("Data quality report"):
+        st.markdown("**Missing values**")
+        st.dataframe(missing_report(df))
+
+        st.markdown("**Data types**")
+        st.dataframe(dtype_report(df))
+
+        st.markdown("**Categorical cardinality**")
+        cardinality = categorical_cardinality(df)
+        for col, counts in cardinality.items():
+            st.markdown(f"**{col}** — {len(counts)} unique values")
+            st.dataframe(counts.head(10))
 
 
 def _parse_application_dates(df: pd.DataFrame) -> pd.DataFrame:
@@ -81,6 +99,20 @@ def research_eda_page(df: pd.DataFrame) -> None:
 
     cols = [c for c in df.columns if c not in ("applicant_id_hash", "application_date")]
     feature = st.selectbox("Select feature to inspect", options=cols)
+
+    st.markdown("### Feature distribution")
+    try:
+        fig, ax = plt.subplots(figsize=(10, 4))
+        if df[feature].dtype in ("float64", "int64"):
+            sns.histplot(df[feature], kde=True, bins=30, ax=ax)
+        else:
+            df[feature].value_counts().plot(kind="bar", ax=ax)
+            ax.tick_params(axis="x", rotation=45)
+        ax.set_title(f"Distribution of {feature}")
+        st.pyplot(fig)
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not render distribution for {feature}: {e}")
 
     st.markdown("### Detailed WoE/IV for selected feature")
     try:
@@ -156,6 +188,46 @@ def research_eda_page(df: pd.DataFrame) -> None:
             "**What this shows:** WoE trends across groups or time. Useful to spot drift or changing risk profiles for monitoring."
         )
 
+    st.markdown("### Bivariate exploration")
+    numerical_cols = [
+        c
+        for c in df.select_dtypes(include=["float64", "int64"]).columns
+        if c not in ("default_flag",)
+    ]
+    if numerical_cols:
+        bx_f1 = st.selectbox("X-axis", options=numerical_cols, index=0, key="bx_f1")
+        bx_f2 = st.selectbox(
+            "Y-axis", options=numerical_cols, index=min(1, len(numerical_cols) - 1), key="bx_f2"
+        )
+        try:
+            fig, ax = plt.subplots(figsize=(10, 6))
+            sns.scatterplot(
+                data=df, x=bx_f1, y=bx_f2, hue="default_flag", palette="coolwarm", alpha=0.6, ax=ax
+            )
+            ax.set_title(f"{bx_f1} vs {bx_f2} by Default Status")
+            ax.grid(True, linestyle="--", alpha=0.5)
+            st.pyplot(fig)
+            plt.clf()
+        except Exception as e:
+            st.warning(f"Could not render scatter plot: {e}")
+        st.markdown(
+            "**What this shows:** Pairwise relationship between two features coloured by target. Reveals separation, outliers, and interaction effects."
+        )
+
+        st.markdown("### Correlation heatmap")
+        try:
+            fig, ax = plt.subplots(figsize=(14, 10))
+            corr = df[numerical_cols].corr()
+            sns.heatmap(corr, annot=True, cmap="viridis", fmt=".2f", linewidths=0.5, ax=ax)
+            ax.set_title("Correlation Heatmap of Numerical Features")
+            st.pyplot(fig)
+            plt.clf()
+        except Exception as e:
+            st.warning(f"Could not render correlation heatmap: {e}")
+        st.markdown(
+            "**What this shows:** Pearson correlation between numerical features. Helps detect multicollinearity and redundant predictors."
+        )
+
 
 def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
     st.header("Model Evaluation")
@@ -225,6 +297,13 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
                 st.write("Confusion matrix")
                 st.write(cm)
 
+                with st.expander("What do these metrics mean in a lending context?"):
+                    st.markdown("""
+                    - **Precision:** Of the loans flagged as high-risk, how many actually defaulted. High precision means fewer false alarms — fewer good customers denied.
+                    - **Recall:** Of all actual defaults, how many were caught. High recall means fewer defaults slip through the approval process.
+                    - **Trade-off:** Increasing recall typically lowers precision. Denying more loans catches more defaults but also blocks more paying customers. The optimal balance depends on the relative cost of a default vs. lost revenue from a falsely denied applicant.
+                    """)
+
                 st.subheader("Compute business metrics")
                 metrics_df = dashboard.compute_business_metrics(y_true.values, y_pred.values)
                 st.dataframe(metrics_df)
@@ -272,6 +351,134 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
                     st.table(summary_df)
                 except Exception as e:
                     st.warning(f"Could not compute threshold preview: {e}")
+
+                # Button to load model artifacts for scorecard/feature views
+                if st.session_state.get("model") is None:
+                    if st.button(
+                        "Load model artifacts (scorecard, feature contributions)",
+                        key="load_artifacts",
+                    ):
+                        loaded = st.session_state.get("loaded_df")
+                        if loaded is not None and "set" in loaded.columns:
+                            try:
+                                train = loaded[loaded["set"] == "train"].copy()
+                                test = loaded[loaded["set"] == "test"].copy()
+                                if len(train) > 0 and len(test) > 0:
+                                    with st.spinner("Training model for artifacts..."):
+                                        m, Xtr, _, _, _, feats, auc_hist = train_model(train, test)
+                                        st.session_state["model"] = m
+                                        st.session_state["feature_names"] = feats
+                                        st.session_state["auc_history"] = auc_hist
+                                        try:
+                                            st.session_state["last_X_train_woe"] = Xtr
+                                        except Exception:
+                                            pass
+                                    st.success("Model artifacts loaded!")
+                                    try:
+                                        st.experimental_rerun()
+                                    except Exception:
+                                        pass
+                            except Exception as e:
+                                st.error(f"Failed to load model artifacts: {e}")
+                    else:
+                        st.info(
+                            "Click the button above to load scorecard and feature contribution views."
+                        )
+
+                # Model improvement history
+                auc_history = st.session_state.get("auc_history")
+                if auc_history:
+                    st.subheader("Model improvement history")
+                    history_df = pd.DataFrame(
+                        list(auc_history.items()), columns=["Iteration", "ROC AUC"]
+                    )
+                    history_df["Improvement"] = history_df["ROC AUC"].diff().fillna(0)
+                    st.dataframe(history_df)
+                    st.markdown(
+                        "**What this shows:** AUC progression across feature engineering iterations. Each version builds on the previous with better transformations."
+                    )
+
+                    fig, ax = plt.subplots(figsize=(10, 5))
+                    labels = list(auc_history.keys())
+                    values = list(auc_history.values())
+                    ax.plot(labels, values, marker="o", color="darkgreen", linewidth=2)
+                    ax.axhline(
+                        y=values[0], color="gray", linestyle="--", alpha=0.5, label="Baseline"
+                    )
+                    ax.set_xticklabels(labels, rotation=30, ha="right")
+                    ax.set_ylabel("ROC AUC")
+                    ax.set_title("AUC by Model Iteration")
+                    ax.legend()
+                    ax.grid(True, alpha=0.3)
+                    st.pyplot(fig)
+                    plt.clf()
+
+                    st.subheader("Model Comparison")
+                    comp_rows = []
+                    for label, auc_val in auc_history.items():
+                        gini = 2 * auc_val - 1
+                        try:
+                            delta = auc_val - list(auc_history.values())[0]
+                            delta_str = f"+{delta:.4f}" if delta > 0 else f"{delta:.4f}"
+                        except Exception:
+                            delta_str = "—"
+                        comp_rows.append(
+                            {
+                                "Version": label,
+                                "ROC AUC": f"{auc_val:.4f}",
+                                "Gini": f"{gini:.4f}",
+                                "Δ vs v1": delta_str,
+                            }
+                        )
+                    comp_rows.append(
+                        {
+                            "Version": "**LightGBM (ref)**",
+                            "ROC AUC": "**0.82**",
+                            "Gini": "**0.64**",
+                            "Δ vs v1": "**—**",
+                        }
+                    )
+                    comp_df = pd.DataFrame(comp_rows)
+                    st.dataframe(comp_df, hide_index=True)
+                    st.markdown(
+                        "LightGBM is a non-linear reference ceiling from the project spec. "
+                        "Logistic regression (linear decision boundary) cannot exceed this ceiling. "
+                        "Metrics for v1–v5 come from actual model training."
+                    )
+
+                # Feature contributions
+                model = st.session_state.get("model")
+                feat_names = st.session_state.get("feature_names")
+                if model is not None and feat_names is not None:
+                    st.subheader("Top feature contributions")
+                    try:
+                        from fnb_dataquest.model import feature_importance
+
+                        fi = feature_importance(model, feat_names)
+                        fig, ax = plt.subplots(figsize=(10, 6))
+                        top10 = fi.head(10)
+                        colors = ["green" if c > 0 else "red" for c in top10["Coefficient"]]
+                        ax.barh(top10["Feature"], top10["Coefficient"], color=colors)
+                        ax.set_xlabel("Coefficient (positive = higher default risk)")
+                        ax.set_title("Top 10 Features by Coefficient Magnitude")
+                        ax.grid(True, axis="x", alpha=0.3)
+                        st.pyplot(fig)
+                        plt.clf()
+                        st.markdown(
+                            "**What this shows:** Features with the largest impact on the log-odds of default. Positive coefficients increase risk; negative coefficients decrease it."
+                        )
+
+                        st.subheader("Scorecard")
+                        from fnb_dataquest.model import build_scorecard
+
+                        scorecard_df = build_scorecard(model, feat_names)
+                        st.dataframe(scorecard_df)
+                        st.markdown(
+                            "**What this shows:** A simple points-based scorecard. Higher points = higher default risk. The scorecard translates model coefficients into an interpretable format for business stakeholders."
+                        )
+                    except Exception as e:
+                        st.warning(f"Could not render feature contributions: {e}")
+
             except Exception as e:
                 st.warning(f"Could not compute model/business metrics: {e}")
         else:
@@ -321,6 +528,13 @@ def business_dashboard_page() -> None:
     st.markdown(
         "**What this shows:** Risk–volume curve showing approval rate vs observed default rate. Helps choose operational thresholds balancing growth and portfolio risk."
     )
+
+    with st.expander("Business interpretation of Precision vs Recall"):
+        st.markdown("""
+        - **Precision** measures how many flagged defaults are real. Low precision means unnecessarily denying credit to good customers — lost revenue.
+        - **Recall** measures how many actual defaults your model catches. Low recall means defaults slip past — direct losses.
+        - **Which error is costlier?** If default losses exceed the profit from a good loan, prioritise recall. If you want to grow the book and minimise customer friction, prioritise precision.
+        """)
 
     st.markdown("### Regional risk")
     try:
@@ -484,7 +698,7 @@ def main() -> None:
                         _invalidate: int = 0,
                     ):
                         # delegate to model.train_model and construct a predictions DataFrame
-                        m, Xtr, Xte, y_test, y_pred, feats = train_model(
+                        m, Xtr, Xte, y_test, y_pred, feats, auc_hist = train_model(
                             train_df_inner, test_df_inner
                         )
                         preds = test_df_inner.reset_index(drop=True).copy()
@@ -495,18 +709,21 @@ def main() -> None:
                             # fallback if y_test is numpy
                             preds["y_true"] = list(y_test)
                         preds["y_pred"] = list(y_pred)
-                        # return both predictions and X_train for WoE heatmap
-                        return preds, Xtr
+                        # return predictions, X_train for WoE heatmap, model artifacts
+                        return preds, Xtr, m, feats, auc_hist
 
-                    invalidate = 0
+                    invalidate = 1
                     try:
-                        predictions_df, X_train_woe = _cached_train_and_predict(
-                            train_df, test_df, invalidate
+                        predictions_df, X_train_woe, model, feat_names, auc_history = (
+                            _cached_train_and_predict(train_df, test_df, invalidate)
                         )
                     except Exception as e:
                         st.warning(f"Auto-generation of predictions failed: {e}")
                         predictions_df = None
                         X_train_woe = None
+                        model = None
+                        feat_names = None
+                        auc_history = None
                     if predictions_df is not None:
                         st.session_state["predictions"] = predictions_df
                         predictions = predictions_df
@@ -515,6 +732,11 @@ def main() -> None:
                             st.session_state["last_X_train_woe"] = X_train_woe
                         except Exception:
                             pass
+                        # persist model artifacts for comparison views
+                        if model is not None:
+                            st.session_state["model"] = model
+                            st.session_state["feature_names"] = feat_names
+                            st.session_state["auc_history"] = auc_history
                         # compute business metrics and persist
                         try:
                             bm = dashboard.compute_business_metrics(

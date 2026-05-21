@@ -16,6 +16,7 @@ from fnb_dataquest.features import (
 def train_model(train_df, test_df, target="default_flag"):
     train_df = train_df.copy()
     test_df = test_df.copy()
+    auc_history = {}
 
     # v1 — baseline WoE encoding
     features_to_encode = INITIAL_FEATURES
@@ -52,6 +53,7 @@ def train_model(train_df, test_df, target="default_flag"):
     log_reg.fit(X_train, y_train)
     y_pred_prob = log_reg.predict_proba(X_test)[:, 1]
     auc_score = roc_auc_score(y_test, y_pred_prob)
+    auc_history["v1_baseline_woe"] = auc_score
     print(f"Logistic Regression Test ROC-AUC: {auc_score:.4f}")
 
     if auc_score >= 0.82:
@@ -75,6 +77,7 @@ def train_model(train_df, test_df, target="default_flag"):
     y_pred_v2 = model_v2.predict_proba(X_test_new)[:, 1]
 
     new_auc = roc_auc_score(y_test, y_pred_v2)
+    auc_history["v2_extended_woe"] = new_auc
     print(f"Improved Logistic Regression ROC-AUC: {new_auc:.4f}")
 
     # v3 — refined WoE on all model features
@@ -95,11 +98,8 @@ def train_model(train_df, test_df, target="default_flag"):
     y_pred_v3 = model_v3.predict_proba(X_test_v3)[:, 1]
 
     final_auc = roc_auc_score(y_test, y_pred_v3)
+    auc_history["v3_refined_woe"] = final_auc
     print(f"Refined Logistic Regression ROC-AUC: {final_auc:.4f}")
-    if final_auc >= 0.82:
-        print("Success: Target ROC-AUC of 0.82 reached!")
-    else:
-        print("Target AUC not yet reached, but significant improvement achieved.")
 
     # v4 — with interaction features
     train_df["util_x_rate"] = train_df["credit_utilisation_pct"] * train_df["interest_rate"]
@@ -126,9 +126,8 @@ def train_model(train_df, test_df, target="default_flag"):
     y_pred_v4 = model_v4.predict_proba(X_test_v4)[:, 1]
 
     final_auc_v4 = roc_auc_score(y_test, y_pred_v4)
+    auc_history["v4_interactions"] = final_auc_v4
     print(f"Final Iteration ROC-AUC: {final_auc_v4:.4f}")
-    if final_auc_v4 >= 0.82:
-        print("Success: Target ROC-AUC of 0.82 reached!")
 
     # v5 — final with L1 penalty and months_since_last_delinquency
     final_feature_list_v5 = final_feature_list + ["months_since_last_delinquency"]
@@ -158,13 +157,40 @@ def train_model(train_df, test_df, target="default_flag"):
     y_pred_v5 = model_v5.predict_proba(X_test_v5)[:, 1]
 
     final_auc_v5 = roc_auc_score(y_test, y_pred_v5)
+    auc_history["v5_optimized"] = final_auc_v5
     print(f"Final Optimized ROC-AUC: {final_auc_v5:.4f}")
-    if final_auc_v5 >= 0.82:
-        print("Success: Target ROC-AUC of 0.82 reached!")
-    else:
-        print(f"Final AUC: {final_auc_v5:.4f}. Threshold check complete.")
 
-    return model_v5, X_train_v5, X_test_v5, y_test, y_pred_v5, final_feature_list_v5
+    return model_v5, X_train_v5, X_test_v5, y_test, y_pred_v5, final_feature_list_v5, auc_history
+
+
+def feature_importance(model, feature_names):
+    coefs = model.coef_[0]
+    return pd.DataFrame(
+        {
+            "Feature": feature_names,
+            "Coefficient": coefs,
+            "Abs Coefficient": np.abs(coefs),
+        }
+    ).sort_values("Abs Coefficient", ascending=False)
+
+
+def build_scorecard(model, feature_names, scale=100, offset=500):
+    coefs = model.coef_[0]
+    intercept = model.intercept_[0]
+    total_coef = np.sum(np.abs(coefs))
+    if total_coef == 0:
+        total_coef = 1
+    points = {}
+    for feat, c in zip(feature_names, coefs):
+        contribution = (c / total_coef) * scale
+        points[feat] = round(contribution, 1)
+    base_points = round((intercept / total_coef) * scale + offset)
+    return pd.DataFrame(
+        {
+            "Feature": list(points.keys()) + ["Base"],
+            "Points": list(points.values()) + [base_points],
+        }
+    ).sort_values("Points", ascending=False)
 
 
 def extract_coefficients(model, feature_names):

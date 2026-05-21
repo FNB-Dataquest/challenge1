@@ -7,24 +7,32 @@ def clean_categories(val):
     return str(val).lower().replace("_", " ").strip()
 
 
+def missing_report(df: pd.DataFrame) -> pd.DataFrame:
+    missing = df.isnull().sum()
+    missing_pct = (missing / len(df)) * 100
+    report = pd.DataFrame({"Missing Values": missing, "Percentage (%)": missing_pct})
+    return report[report["Missing Values"] > 0].sort_values("Missing Values", ascending=False)
+
+
+def dtype_report(df: pd.DataFrame) -> pd.DataFrame:
+    return df.dtypes.rename("dtype")
+
+
+def categorical_cardinality(df: pd.DataFrame) -> dict[str, pd.Series]:
+    cat_cols = df.select_dtypes(include=["object"]).columns
+    return {col: df[col].value_counts() for col in cat_cols if col != "applicant_id_hash"}
+
+
 def load_data(filepath="data/loan_book.csv"):
     df = pd.read_csv(filepath)
 
     print(f"Dataset shape: {df.shape}")
-    df.head()
 
-    missing_count = df.isnull().sum()
-    missing_pct = (df.isnull().sum() / len(df)) * 100
-    data_quality_df = pd.DataFrame({"Missing Values": missing_count, "Percentage (%)": missing_pct})
     print("--- Missing Values Report ---")
-    print(
-        data_quality_df[data_quality_df["Missing Values"] > 0].sort_values(
-            by="Missing Values", ascending=False
-        )
-    )
+    print(missing_report(df))
 
     print("\n--- Data Types Check ---")
-    print(df.dtypes)
+    print(dtype_report(df))
 
     print("--- Numerical Columns Outlier Check ---")
     print(
@@ -34,11 +42,10 @@ def load_data(filepath="data/loan_book.csv"):
     )
 
     print("\n--- Categorical Columns Consistency & Cardinality ---")
-    cat_cols = df.select_dtypes(include=["object"]).columns
-    for col in cat_cols:
-        if col != "applicant_id_hash":
-            print(f"\nValue counts for {col} (Unique: {df[col].nunique()}):")
-            print(df[col].value_counts().head(10))
+    cardinality = categorical_cardinality(df)
+    for col, counts in cardinality.items():
+        print(f"\nValue counts for {col} (Unique: {len(counts)}):")
+        print(counts.head(10))
 
     df["home_ownership"] = df["home_ownership"].apply(clean_categories)
     df["loan_purpose"] = df["loan_purpose"].apply(clean_categories)

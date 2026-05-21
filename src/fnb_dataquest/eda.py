@@ -45,7 +45,6 @@ def plot_eda_dashboard(df, column):
     plt.title(f"Interactive Analysis for {column}\nTotal IV: {iv_score:.4f}")
     plt.grid(True, axis="y", linestyle="--", alpha=0.7)
     plt.tight_layout()
-    plt.show()
 
 
 def plot_target_distribution(df, target="default_flag"):
@@ -62,8 +61,6 @@ def plot_target_distribution(df, target="default_flag"):
         y = p.get_height()
         ax.annotate(percentage, (x, y), size=12, va="bottom")
 
-    plt.show()
-
 
 def plot_continuous_by_target(
     df, feature1="credit_utilisation_pct", feature2="annual_income", target="default_flag"
@@ -78,7 +75,6 @@ def plot_continuous_by_target(
     axes[1].set_title(f"{feature2} (Log Scale) by Default Status")
 
     plt.tight_layout()
-    plt.show()
 
 
 def plot_iv_ranking(df, exclude_cols=None, target="default_flag"):
@@ -100,7 +96,6 @@ def plot_iv_ranking(df, exclude_cols=None, target="default_flag"):
     plt.axvline(x=0.1, color="blue", linestyle="--", label="Medium threshold")
     plt.axvline(x=0.3, color="red", linestyle="--", label="Strong threshold")
     plt.legend()
-    plt.show()
 
 
 def plot_woe_correlation_heatmap(X_woe):
@@ -108,7 +103,6 @@ def plot_woe_correlation_heatmap(X_woe):
     corr_matrix = X_woe.corr()
     sns.heatmap(corr_matrix, annot=True, fmt=".2f", cmap="coolwarm", center=0)
     plt.title("Correlation Heatmap of WoE-Encoded Features")
-    plt.show()
 
 
 def plot_woe_trends(df, features=None, target="default_flag"):
@@ -138,7 +132,6 @@ def plot_woe_trends(df, features=None, target="default_flag"):
         axes[j].set_visible(False)
 
     plt.tight_layout()
-    plt.show()
 
 
 def plot_predicted_probability_distribution(y_true, y_pred):
@@ -150,7 +143,6 @@ def plot_predicted_probability_distribution(y_true, y_pred):
     plt.ylabel("Density")
     plt.legend()
     plt.grid(True, linestyle="--", alpha=0.5)
-    plt.show()
 
 
 def plot_gain_lift(y_true, y_pred):
@@ -193,7 +185,6 @@ def plot_gain_lift(y_true, y_pred):
     ax2.grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.show()
 
 
 def plot_regional_risk(df, region_col="region", target="default_flag"):
@@ -211,4 +202,3 @@ def plot_regional_risk(df, region_col="region", target="default_flag"):
     )
     plt.legend()
     plt.grid(axis="x", linestyle="--", alpha=0.5)
-    plt.show()
