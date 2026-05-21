@@ -37,10 +37,21 @@ def cached_load(path: str) -> pd.DataFrame:
 
 
 def show_data_overview(df: pd.DataFrame) -> None:
-    st.subheader("Data preview")
-    display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
-    st.write(display_df.head())
-    st.write(df.describe(include="all"))
+	st.subheader("Data preview")
+	display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
+	# Labeled views for clarity
+	st.markdown("**Sample rows (first 5)**")
+	try:
+		st.dataframe(display_df.head())
+	except Exception:
+		st.write(display_df.head())
+
+	st.markdown("**Summary statistics**")
+	try:
+		# transpose to improve readability for wide tables
+		st.dataframe(df.describe(include="all").T)
+	except Exception:
+		st.write(df.describe(include="all"))
 
 
 def _parse_application_dates(df: pd.DataFrame) -> pd.DataFrame:
@@ -75,6 +86,7 @@ def research_eda_page(df: pd.DataFrame) -> None:
 	eda.plot_target_distribution(df)
 	st.pyplot(plt.gcf())
 	plt.clf()
+	st.markdown("**What this shows:** Distribution of default vs non-default cases. Helps assess class imbalance and the baseline default rate used when interpreting model performance and thresholds.")
 
 	st.markdown("### IV ranking")
 	try:
@@ -83,6 +95,7 @@ def research_eda_page(df: pd.DataFrame) -> None:
 		plt.clf()
 	except Exception as e:
 		st.warning(f"Could not compute IV ranking: {e}")
+	st.markdown("**What this shows:** Features ranked by Information Value (IV). Use this to prioritize predictive features and spot weak predictors.")
 
 	st.markdown("### Detailed WoE/IV for selected feature")
 	try:
@@ -91,6 +104,7 @@ def research_eda_page(df: pd.DataFrame) -> None:
 		plt.clf()
 	except Exception as e:
 		st.warning(f"Could not render WoE/IV plot for {feature}: {e}")
+	st.markdown("**What this shows:** Weight-of-Evidence (WoE) per bin with IV contribution. Reveals how risk varies across bins and helps validate binning choices.")
 
 	# Continuous by target
 	st.markdown("### Continuous features by target")
@@ -104,6 +118,7 @@ def research_eda_page(df: pd.DataFrame) -> None:
 			plt.clf()
 		except Exception as e:
 			st.warning(f"Could not render continuous by target plots: {e}")
+		st.markdown("**What this shows:** Distributions of numeric features split by target. Highlights separation, outliers, and discriminatory power of features.")
 
 	# WoE trends for multiple features
 	st.markdown("### WoE trends")
@@ -116,14 +131,15 @@ def research_eda_page(df: pd.DataFrame) -> None:
 			plt.clf()
 		except Exception as e:
 			st.warning(f"Could not render WoE trends: {e}")
+		st.markdown("**What this shows:** WoE trends across groups or time. Useful to spot drift or changing risk profiles for monitoring.")
 
 
 def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 	st.header("Model Evaluation")
-	st.info("Model training is disabled in the UI. Upload predictions or a saved model.")
+	st.info("Model training is disabled in the UI. The app will auto-generate predictions if none are present.")
 
-	# Allow quick clearing of uploaded predictions and derived metrics
-	if st.button("Clear uploaded predictions and metrics", key="clear_preds_eval"):
+	# Allow quick clearing of predictions and derived metrics
+	if st.button("Clear predictions and metrics", key="clear_preds_eval"):
 		for k in ("predictions", "business_metrics"):
 			st.session_state.pop(k, None)
 		st.success("Cleared predictions and business metrics from session.")
@@ -134,17 +150,8 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 			pass
 
 	if predictions is None:
-		st.warning("No predictions loaded. Upload a CSV with columns 'y_true' and 'y_pred'.")
-		uploaded = st.file_uploader("Upload predictions CSV", type=["csv"])
-		if uploaded is not None:
-			try:
-				predictions = pd.read_csv(uploaded)
-				st.success("Predictions loaded")
-				st.session_state["predictions"] = predictions
-
-
-			except Exception as e:
-				st.error(f"Failed to read uploaded file: {e}")
+		st.info("No predictions available yet. The app will generate them automatically when data is loaded. Use 'Recompute predictions' to force regeneration.")
+		return
 
 	if predictions is not None:
 		if "y_true" in predictions.columns and "y_pred" in predictions.columns:
@@ -158,6 +165,7 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 				plt.clf()
 			except Exception as e:
 				st.warning(f"Could not render probability distribution: {e}")
+			st.markdown("**What this shows:** Distribution of predicted probabilities for defaults vs non-defaults. Strong separation indicates good discrimination.")
 
 			st.subheader("Gain and Lift")
 			try:
@@ -166,6 +174,7 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 				plt.clf()
 			except Exception as e:
 				st.warning(f"Could not render gain/lift: {e}")
+			st.markdown("**What this shows:** Cumulative gain and lift by score decile. Quantifies how much better targeting the top scores is versus random.")
 
 			st.subheader("Model metrics")
 			try:
@@ -203,6 +212,7 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 						plt.clf()
 					except Exception as e:
 						st.warning(f"Could not render WoE correlation heatmap: {e}")
+					st.markdown("**What this shows:** Correlation between WoE-encoded features. Use this to detect multicollinearity and redundant predictors.")
 
 				# Allow downloading the full business metrics table
 				try:
@@ -280,6 +290,7 @@ def business_dashboard_page() -> None:
 		plt.clf()
 	except Exception as e:
 		st.warning(f"Could not update dashboard summary: {e}")
+	st.markdown("**What this shows:** Risk–volume curve showing approval rate vs observed default rate. Helps choose operational thresholds balancing growth and portfolio risk.")
 
 	st.markdown("### Regional risk")
 	try:
@@ -291,6 +302,7 @@ def business_dashboard_page() -> None:
 			plt.clf()
 		else:
 			st.info("Original data not available or missing 'region' column.")
+		st.markdown("**What this shows:** Default rates by region. Identifies geographic areas with higher or lower risk for targeted actions.")
 	except Exception as e:
 		st.warning(f"Could not render regional risk: {e}")
 
@@ -304,22 +316,9 @@ def main() -> None:
 		page = st.radio("Page", ["Research & EDA", "Model Evaluation", "Business Dashboard"], index=0)
 
 		# quick controls for auto-generation of predictions
-		st.checkbox("Auto-generate predictions (use model.train_model)", value=True, key="auto_generate_preds")
-		if "recompute_count" not in st.session_state:
-			st.session_state["recompute_count"] = 0
-		if st.button("Recompute predictions (force)"):
-			st.session_state["recompute_count"] += 1
+		# Auto-generate predictions by default (no toggle provided)
 
-		# Global reset control to clear predictions/business metrics and reload
-		if st.button("Clear predictions & business metrics"):
-			for k in ("predictions", "business_metrics", "loaded_df", "filtered_df"):
-				st.session_state.pop(k, None)
-			st.success("Cleared predictions, metrics and loaded data from session.")
-			try:
-				st.experimental_rerun()
-			except Exception:
-				# If rerun cannot be performed (import-time or other context), ignore
-				pass
+		# (Removed manual clear button — platform auto-manages predictions and metrics)
 
 
 	# Load data
@@ -394,8 +393,8 @@ def main() -> None:
 			if predictions is not None:
 				break
 
-	# If still no predictions and auto-generate enabled, attempt runtime training
-	if predictions is None and st.session_state.get("auto_generate_preds", True):
+	# If still no predictions, attempt runtime training (auto-generate by default)
+	if predictions is None:
 		loaded = st.session_state.get("loaded_df")
 		if loaded is None:
 			# nothing we can do
@@ -442,7 +441,7 @@ def main() -> None:
 						# return both predictions and X_train for WoE heatmap
 						return preds, Xtr
 
-					invalidate = st.session_state.get("recompute_count", 0)
+					invalidate = 0
 					try:
 						predictions_df, X_train_woe = _cached_train_and_predict(train_df, test_df, invalidate)
 					except Exception as e:
