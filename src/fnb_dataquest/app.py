@@ -19,11 +19,13 @@ from typing import Optional
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
+import seaborn as sns
 from sklearn.metrics import roc_auc_score, precision_score, recall_score, f1_score, confusion_matrix
 
 from fnb_dataquest.data import load_data
 from fnb_dataquest import eda
 from fnb_dataquest import dashboard
+from fnb_dataquest.model import train_model
 
 
 st.set_page_config(page_title="Loan Risk Dashboard", layout="wide")
@@ -39,6 +41,28 @@ def show_data_overview(df: pd.DataFrame) -> None:
     display_df = df.astype({c: str for c in df.select_dtypes("object").columns})
     st.write(display_df.head())
     st.write(df.describe(include="all"))
+
+
+def _parse_application_dates(df: pd.DataFrame) -> pd.DataFrame:
+	"""Ensure dataset has a datetime column `application_date_dt` for filtering."""
+	if df is None or "application_date" not in df.columns:
+		return df
+	try:
+		df = df.copy()
+		df["application_date_dt"] = pd.to_datetime(df["application_date"], errors="coerce")
+	except Exception:
+		# best-effort: create empty column if parsing fails
+		df["application_date_dt"] = pd.NaT
+	return df
+
+
+# choose a Streamlit caching decorator (resource preferred)
+_st_cache = getattr(st, "cache_resource", getattr(st, "cache_data", None))
+
+if _st_cache is None:
+	def _noop_cache(fn):
+		return fn
+	_st_cache = _noop_cache
 
 
 def research_eda_page(df: pd.DataFrame) -> None:
@@ -117,6 +141,8 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 				predictions = pd.read_csv(uploaded)
 				st.success("Predictions loaded")
 				st.session_state["predictions"] = predictions
+
+
 			except Exception as e:
 				st.error(f"Failed to read uploaded file: {e}")
 
@@ -163,6 +189,20 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
 				metrics_df = dashboard.compute_business_metrics(y_true.values, y_pred.values)
 				st.dataframe(metrics_df)
 				st.session_state["business_metrics"] = metrics_df
+
+				# If a recent X_train WOE matrix exists in session, render the WoE correlation heatmap
+				Xtrain_woe = st.session_state.get("last_X_train_woe")
+				if Xtrain_woe is not None:
+					st.subheader("WoE Correlation Heatmap")
+					try:
+						fig, ax = plt.subplots(figsize=(14, 10))
+						corr_matrix = Xtrain_woe.corr()
+						sns.heatmap(corr_matrix, annot=True, fmt='.2f', cmap='coolwarm', center=0, ax=ax)
+						ax.set_title('Correlation Heatmap of WoE-Encoded Features')
+						st.pyplot(fig)
+						plt.clf()
+					except Exception as e:
+						st.warning(f"Could not render WoE correlation heatmap: {e}")
 
 				# Allow downloading the full business metrics table
 				try:
@@ -263,6 +303,13 @@ def main() -> None:
 		data_path = st.text_input("Dataset path", value="data/loan_book.csv")
 		page = st.radio("Page", ["Research & EDA", "Model Evaluation", "Business Dashboard"], index=0)
 
+		# quick controls for auto-generation of predictions
+		st.checkbox("Auto-generate predictions (use model.train_model)", value=True, key="auto_generate_preds")
+		if "recompute_count" not in st.session_state:
+			st.session_state["recompute_count"] = 0
+		if st.button("Recompute predictions (force)"):
+			st.session_state["recompute_count"] += 1
+
 		# Global reset control to clear predictions/business metrics and reload
 		if st.button("Clear predictions & business metrics"):
 			for k in ("predictions", "business_metrics", "loaded_df", "filtered_df"):
@@ -280,6 +327,8 @@ def main() -> None:
 	try:
 		if os.path.exists(data_path):
 			df = cached_load(data_path)
+			# parse application dates for filtering and store parsed copy
+			df = _parse_application_dates(df)
 			st.session_state["loaded_df"] = df
 		else:
 			st.warning(f"Dataset not found at {data_path}. Please adjust the path.")
@@ -300,6 +349,18 @@ def main() -> None:
 		else:
 			regions = None
 
+		# Evaluation date range selection (uses parsed application_date_dt)
+		if "application_date_dt" in df.columns and df["application_date_dt"].notna().any():
+			min_date = df["application_date_dt"].min().date()
+			max_date = df["application_date_dt"].max().date()
+			try:
+				eval_range = st.sidebar.date_input("Evaluation date range", value=(min_date, max_date))
+			except Exception:
+				# fallback to single date selection if tuple not supported
+				eval_range = st.sidebar.date_input("Evaluation date range", value=min_date)
+		else:
+			eval_range = None
+
 		# Apply filters
 		filtered = df
 		if regions:
@@ -313,6 +374,96 @@ def main() -> None:
 
 	# Predictions object is optional; user may upload on Model Evaluation page
 	predictions = st.session_state.get("predictions")
+
+	# If no predictions in session, prefer loading a precomputed CSV from data/
+	if predictions is None:
+		precomputed_candidates = ["data/predictions.csv", "data/model_predictions.csv"]
+		for p in precomputed_candidates:
+			if os.path.exists(p):
+				try:
+					pre = pd.read_csv(p)
+					# ensure date parsing as well
+					if "application_date" in pre.columns:
+						pre["application_date_dt"] = pd.to_datetime(pre["application_date"], errors="coerce")
+					st.session_state["predictions"] = pre
+					predictions = pre
+					st.info(f"Loaded precomputed predictions from {p}")
+				except Exception:
+					# ignore load failure and continue
+					pass
+			if predictions is not None:
+				break
+
+	# If still no predictions and auto-generate enabled, attempt runtime training
+	if predictions is None and st.session_state.get("auto_generate_preds", True):
+		loaded = st.session_state.get("loaded_df")
+		if loaded is None:
+			# nothing we can do
+			pass
+		else:
+			# require 'set' column to split train/test
+			if "set" not in loaded.columns:
+				st.info("Dataset missing 'set' column; cannot auto-generate predictions.")
+			else:
+				# build train/test and apply date range filter to test
+				train_df = loaded[loaded["set"] == "train"].copy()
+				test_df = loaded[loaded["set"] == "test"].copy()
+				# apply date filter if provided
+				if eval_range is not None:
+					try:
+						if isinstance(eval_range, tuple) or isinstance(eval_range, list):
+							start, end = eval_range
+						else:
+							start = eval_range
+							end = eval_range
+						start_ts = pd.to_datetime(start)
+						end_ts = pd.to_datetime(end)
+						mask = (test_df["application_date_dt"] >= pd.Timestamp(start_ts)) & (test_df["application_date_dt"] <= pd.Timestamp(end_ts))
+						test_df = test_df.loc[mask].copy()
+					except Exception:
+						# if filtering fails, keep full test set
+						pass
+				if len(test_df) == 0:
+					st.info("No test rows found for the selected evaluation range; cannot auto-generate predictions.")
+				else:
+					# call cached training/prediction helper
+					@_st_cache
+					def _cached_train_and_predict(train_df_inner: pd.DataFrame, test_df_inner: pd.DataFrame, _invalidate: int = 0):
+						# delegate to model.train_model and construct a predictions DataFrame
+						m, Xtr, Xte, y_test, y_pred, feats = train_model(train_df_inner, test_df_inner)
+						preds = test_df_inner.reset_index(drop=True).copy()
+						# align true labels
+						try:
+							preds["y_true"] = pd.Series(y_test).reset_index(drop=True).values
+						except Exception:
+							# fallback if y_test is numpy
+							preds["y_true"] = list(y_test)
+						preds["y_pred"] = list(y_pred)
+						# return both predictions and X_train for WoE heatmap
+						return preds, Xtr
+
+					invalidate = st.session_state.get("recompute_count", 0)
+					try:
+						predictions_df, X_train_woe = _cached_train_and_predict(train_df, test_df, invalidate)
+					except Exception as e:
+						st.warning(f"Auto-generation of predictions failed: {e}")
+						predictions_df = None
+						X_train_woe = None
+					if predictions_df is not None:
+						st.session_state["predictions"] = predictions_df
+						predictions = predictions_df
+						# persist X_train WOE encodings for heatmap
+						try:
+							st.session_state["last_X_train_woe"] = X_train_woe
+						except Exception:
+							pass
+						# compute business metrics and persist
+						try:
+							bm = dashboard.compute_business_metrics(predictions_df["y_true"].values, predictions_df["y_pred"].values)
+							st.session_state["business_metrics"] = bm
+						except Exception:
+							# ignore business metric failures here
+							pass
 
 	# Avoid evaluating a DataFrame's truth value; prefer explicit None check
 	df_for_pages = st.session_state.get("filtered_df", df)
