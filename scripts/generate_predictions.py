@@ -36,7 +36,9 @@ def main():
     test_df = df[df["set"] == "test"].copy()
 
     # call model training pipeline
-    model_v5, X_train_v5, X_test_v5, y_test, y_pred_v5, feats, auc_history = train_model(train_df, test_df)
+    model_v5, X_train_v5, X_test_v5, y_test, y_pred_v5, feats, auc_history = train_model(
+        train_df, test_df
+    )
 
     preds = test_df.reset_index(drop=True).copy()
     try:

@@ -502,9 +502,7 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
                             from fnb_dataquest.model import extract_coefficients
 
                             _, final_eq = extract_coefficients(model, feat_names)
-                            st.markdown(
-                                "**Linear predictor (log-odds of default):**"
-                            )
+                            st.markdown("**Linear predictor (log-odds of default):**")
                             st.code(final_eq, language="text")
                             st.markdown(
                                 "**Interpretation:** Each coefficient represents the change in log-odds of default "
@@ -542,7 +540,9 @@ def business_dashboard_page() -> None:
     st.header("Business Dashboard")
 
     with st.expander("Profit assumptions", expanded=False):
-        avg_loan = st.number_input("Average loan amount (R)", min_value=1000, value=12000, step=1000)
+        avg_loan = st.number_input(
+            "Average loan amount (R)", min_value=1000, value=12000, step=1000
+        )
         profit_margin = st.slider("Profit margin on performing loan (%)", 0.0, 0.30, 0.12, 0.01)
         loss_rate = st.slider("Loss given default (%)", 0.0, 1.0, 0.60, 0.05)
         st.caption(
@@ -563,7 +563,8 @@ def business_dashboard_page() -> None:
             y_pred_raw = preds["y_pred"].values
         if y_true_raw is not None and y_pred_raw is not None:
             metrics_df = dashboard.compute_business_metrics(
-                y_true_raw, y_pred_raw,
+                y_true_raw,
+                y_pred_raw,
                 avg_loan=avg_loan,
                 profit_margin=profit_margin,
                 loss_rate=loss_rate,
@@ -614,13 +615,31 @@ def business_dashboard_page() -> None:
     st.subheader("Profit optimisation")
     try:
         fig2, ax2 = plt.subplots(figsize=(10, 5))
-        ax2.plot(metrics_df["Threshold"], metrics_df["Net Profit"] / 1e6, marker="o", color="green", label="Net Profit")
-        ax2.plot(metrics_df["Threshold"], metrics_df["Opportunity Cost"] / 1e6, marker="s", color="orange", alpha=0.6, label="Opportunity Cost")
+        ax2.plot(
+            metrics_df["Threshold"],
+            metrics_df["Net Profit"] / 1e6,
+            marker="o",
+            color="green",
+            label="Net Profit",
+        )
+        ax2.plot(
+            metrics_df["Threshold"],
+            metrics_df["Opportunity Cost"] / 1e6,
+            marker="s",
+            color="orange",
+            alpha=0.6,
+            label="Opportunity Cost",
+        )
         best_idx = metrics_df["Net Profit"].idxmax()
         best_thresh = metrics_df.loc[best_idx, "Threshold"]
         best_profit = metrics_df.loc[best_idx, "Net Profit"]
-        ax2.axvline(x=best_thresh, color="red", linestyle="--", alpha=0.7,
-                    label=f"Optimal threshold = {best_thresh:.2f}")
+        ax2.axvline(
+            x=best_thresh,
+            color="red",
+            linestyle="--",
+            alpha=0.7,
+            label=f"Optimal threshold = {best_thresh:.2f}",
+        )
         ax2.scatter(best_thresh, best_profit / 1e6, color="red", s=100, zorder=5)
         ax2.set_xlabel("Rejection Threshold")
         ax2.set_ylabel("Amount (R millions)")
@@ -670,9 +689,7 @@ def main() -> None:
     with st.sidebar:
         st.header("Configuration")
         data_path = st.text_input("Dataset path", value="data/loan_book.csv")
-        page = st.radio(
-            "Page", ["EDA", "Model Evaluation", "Business Dashboard"], index=0
-        )
+        page = st.radio("Page", ["EDA", "Model Evaluation", "Business Dashboard"], index=0)
 
         # quick controls for auto-generation of predictions
         # Auto-generate predictions by default (no toggle provided)
