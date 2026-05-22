@@ -53,7 +53,7 @@ def load_data(filepath="data/loan_book.csv"):
     home_map = {"renting": "rent"}
     df["home_ownership"] = df["home_ownership"].replace(home_map)
 
-    df["application_date"] = pd.to_datetime(df["application_date"], errors="coerce", dayfirst=False)
+    df["application_date"] = pd.to_datetime(df["application_date"], errors="coerce", format="mixed")
 
     df["app_year"] = df["application_date"].dt.year
     df["app_month"] = df["application_date"].dt.month
