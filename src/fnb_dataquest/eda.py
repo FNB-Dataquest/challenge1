@@ -231,14 +231,22 @@ def plot_outlier_comparison(df, feature, target="default_flag"):
     upper = Q3 + 1.5 * IQR
 
     sns.boxplot(x=target, y=feature, data=df, ax=axes[0], palette="Set2", hue=target, legend=False)
-    axes[0].axhline(y=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})")
-    axes[0].axhline(y=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})")
+    axes[0].axhline(
+        y=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})"
+    )
+    axes[0].axhline(
+        y=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})"
+    )
     axes[0].set_title(f"{feature} Outliers by Default Status")
     axes[0].legend()
 
     sns.histplot(df[feature], kde=True, bins=50, ax=axes[1], color="steelblue")
-    axes[1].axvline(x=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})")
-    axes[1].axvline(x=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})")
+    axes[1].axvline(
+        x=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})"
+    )
+    axes[1].axvline(
+        x=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})"
+    )
     axes[1].set_title(f"{feature} Distribution with Outlier Fences")
     axes[1].legend()
 

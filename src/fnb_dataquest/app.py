@@ -195,7 +195,9 @@ def research_eda_page(df: pd.DataFrame) -> None:
         )
 
     st.markdown("#### Monotonicity check")
-    mono_feat = st.selectbox("Select feature for monotonicity analysis", options=cols, key="mono_feat")
+    mono_feat = st.selectbox(
+        "Select feature for monotonicity analysis", options=cols, key="mono_feat"
+    )
     try:
         eda.plot_woe_with_monotonicity(df, mono_feat)
         st.pyplot(plt.gcf())
@@ -263,8 +265,11 @@ def research_eda_page(df: pd.DataFrame) -> None:
     )
 
     outlier_feat = st.selectbox(
-        "Inspect outliers for feature", options=[c for c in df.select_dtypes(include=["float64", "int64"]).columns if c != "default_flag"],
-        key="outlier_feat"
+        "Inspect outliers for feature",
+        options=[
+            c for c in df.select_dtypes(include=["float64", "int64"]).columns if c != "default_flag"
+        ],
+        key="outlier_feat",
     )
     try:
         eda.plot_outlier_comparison(df, outlier_feat)
