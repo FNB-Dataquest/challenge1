@@ -169,7 +169,7 @@ def research_eda_page(df: pd.DataFrame) -> None:
         )
 
     # WoE trends for multiple features
-    st.markdown("### WoE trends")
+    st.markdown("### WoE trends & monotonicity")
     default_trend_feats = [
         c
         for c in [
@@ -191,8 +191,22 @@ def research_eda_page(df: pd.DataFrame) -> None:
         except Exception as e:
             st.warning(f"Could not render WoE trends: {e}")
         st.markdown(
-            "**What this shows:** WoE trends across groups or time. Useful to spot drift or changing risk profiles for monitoring."
+            "**What this shows:** WoE trends across feature bins. Useful to spot drift or changing risk profiles."
         )
+
+    st.markdown("#### Monotonicity check")
+    mono_feat = st.selectbox("Select feature for monotonicity analysis", options=cols, key="mono_feat")
+    try:
+        eda.plot_woe_with_monotonicity(df, mono_feat)
+        st.pyplot(plt.gcf())
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not render monotonicity analysis: {e}")
+    st.markdown(
+        "**What this shows:** WoE per bin with a monotonicity score (1.0 = perfectly monotonic). "
+        "Credit models prefer monotonic WoE trends — risk should consistently increase or decrease across bins "
+        "without reversals. Non-monotonic patterns may indicate overfitting or suggest bin merging."
+    )
 
     st.markdown("### Bivariate exploration")
     numerical_cols = [
@@ -234,6 +248,35 @@ def research_eda_page(df: pd.DataFrame) -> None:
             "**What this shows:** Pearson correlation between numerical features. Helps detect multicollinearity and redundant predictors."
         )
 
+    st.markdown("### Outlier detection")
+    try:
+        outlier_df = eda.outlier_report(df)
+        st.dataframe(outlier_df)
+        eda.plot_outlier_report(outlier_df)
+        st.pyplot(plt.gcf())
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not render outlier report: {e}")
+    st.markdown(
+        "**What this shows:** Outlier proportion per numeric feature using the IQR method (1.5× IQR beyond Q1/Q3). "
+        "Features with >5% outliers may need capping or robust transformations before modelling."
+    )
+
+    outlier_feat = st.selectbox(
+        "Inspect outliers for feature", options=[c for c in df.select_dtypes(include=["float64", "int64"]).columns if c != "default_flag"],
+        key="outlier_feat"
+    )
+    try:
+        eda.plot_outlier_comparison(df, outlier_feat)
+        st.pyplot(plt.gcf())
+        plt.clf()
+    except Exception as e:
+        st.warning(f"Could not render outlier detail: {e}")
+    st.markdown(
+        "**What this shows:** Boxplot and histogram with outlier fence lines. "
+        "Red dashed lines mark the IQR-based thresholds. Points beyond these are outliers."
+    )
+
     st.markdown("### EDA Insights → Model Strategy")
     st.markdown(
         "The patterns discovered above shaped our feature engineering in three ways:\n\n"
@@ -245,7 +288,10 @@ def research_eda_page(df: pd.DataFrame) -> None:
         "`DTI × loan amount` captures debt burden at scale.\n\n"
         "3. **Adaptive binning** — High-IV features (utilisation, income, rate) received up to 40 bins to "
         "preserve granularity; weaker features used 15–20 bins to prevent overfitting.\n\n"
-        "The result: AUC improved from baseline 0.68 to 0.7907 (+16.3%), closing 93% of the gap to the LightGBM ceiling (0.82)."
+        "The result: AUC improved from baseline 0.68 to 0.7907 (+16.3%), closing 93% of the gap to the LightGBM ceiling (0.82).\n\n"
+        "**Note on v1 baseline:** Our initial WoE baseline (v1, AUC = 0.593) is lower than the project's quoted "
+        "baseline of 0.68 because the latter uses a different (non-WoE) feature set. The spec benchmark serves as "
+        "a reference for the older production model; our v1 is a purpose-built starting point for iterative improvement."
     )
 
 
@@ -521,21 +567,6 @@ def model_evaluation_page(predictions: Optional[pd.DataFrame]) -> None:
             st.error("Uploaded predictions CSV must contain 'y_true' and 'y_pred' columns.")
 
 
-def _recompute_business_metrics():
-    loaded = st.session_state.get("loaded_df")
-    predictions = st.session_state.get("predictions")
-    if loaded is not None and predictions is not None:
-        try:
-            y_true = predictions["y_true"].values
-            y_pred = predictions["y_pred"].values
-            bm = dashboard.compute_business_metrics(y_true, y_pred)
-            st.session_state["business_metrics"] = bm
-            return bm
-        except Exception as e:
-            st.warning(f"Could not recompute metrics: {e}")
-    return None
-
-
 def business_dashboard_page() -> None:
     st.header("Business Dashboard")
 
@@ -658,6 +689,53 @@ def business_dashboard_page() -> None:
         )
     except Exception as e:
         st.warning(f"Could not render profit optimisation: {e}")
+
+    st.markdown("### Policy scenarios")
+    st.markdown(
+        "Compare approval strategies side by side. Each preset uses a different rejection threshold "
+        "reflecting a distinct business priority."
+    )
+
+    try:
+        balanced_thr = round(metrics_df.loc[metrics_df["Net Profit"].idxmax(), "Threshold"], 2)
+    except Exception:
+        balanced_thr = 0.53
+
+    default_thresholds = {
+        "Conservative (Protect capital)": 0.25,
+        "Balanced (Max profit)": balanced_thr,
+        "Aggressive (Grow volume)": 0.75,
+    }
+
+    policy_results = []
+    for policy_name, thr_val in default_thresholds.items():
+        row_p = metrics_df.iloc[(metrics_df["Threshold"] - thr_val).abs().argsort()[:1]].iloc[0]
+        policy_results.append(
+            {
+                "Strategy": policy_name,
+                "Threshold": f"{row_p['Threshold']:.2f}",
+                "Approval Rate": f"{row_p['Approval Rate'] * 100:.1f}%",
+                "Default Rate": f"{row_p['Default Rate (Risk)'] * 100:.2f}%",
+                "Precision": f"{row_p['Precision']:.3f}",
+                "Recall": f"{row_p['Recall']:.3f}",
+                "Net Profit (R)": f"R{row_p['Net Profit']:,.0f}",
+            }
+        )
+
+    policy_df = pd.DataFrame(policy_results)
+    st.dataframe(policy_df, hide_index=True, use_container_width=True)
+
+    st.markdown(
+        "**How to choose:**\n"
+        "- **Conservative (low threshold, ~0.25):** Reject more applicants. Low default rate, high precision. "
+        "Best when loss given default is high or capital is constrained.\n"
+        "- **Balanced (~optimal):** Maximises net profit. The sweet spot that the profit optimisation curve identifies. "
+        "Suitable for a standard risk appetite.\n"
+        "- **Aggressive (high threshold, ~0.75):** Approve more applicants. Higher volume but also higher default rate. "
+        "Use when you want to grow market share and can absorb short-term losses.\n\n"
+        "The optimal policy depends on the bank's cost of capital, regulatory capital requirements, "
+        "and growth targets — not just model AUC."
+    )
 
     with st.expander("Business interpretation of Precision vs Recall"):
         st.markdown("""

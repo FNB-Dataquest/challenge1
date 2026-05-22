@@ -49,7 +49,7 @@ def plot_eda_dashboard(df, column):
 
 def plot_target_distribution(df, target="default_flag"):
     plt.figure(figsize=(8, 5))
-    ax = sns.countplot(x=target, data=df, palette="viridis")
+    ax = sns.countplot(x=target, data=df, palette="viridis", hue=target, legend=False)
     plt.title("Distribution of Default Flag (Target)")
     plt.xlabel(f"{target} (0: No, 1: Yes)")
     plt.ylabel("Count")
@@ -67,10 +67,9 @@ def plot_continuous_by_target(
 ):
     fig, axes = plt.subplots(1, 2, figsize=(16, 6))
 
-    sns.boxplot(x=target, y=feature1, data=df, ax=axes[0], palette="Set2")
-    axes[0].set_title(f"{feature1} by Default Status")
+    sns.boxplot(x=target, y=feature1, data=df, ax=axes[0], palette="Set2", hue=target, legend=False)
 
-    sns.boxplot(x=target, y=feature2, data=df, ax=axes[1], palette="Set2")
+    sns.boxplot(x=target, y=feature2, data=df, ax=axes[1], palette="Set2", hue=target, legend=False)
     axes[1].set_yscale("log")
     axes[1].set_title(f"{feature2} (Log Scale) by Default Status")
 
@@ -90,7 +89,7 @@ def plot_iv_ranking(df, exclude_cols=None, target="default_flag"):
     iv_df = pd.DataFrame(iv_list).sort_values(by="IV", ascending=False)
 
     plt.figure(figsize=(10, 8))
-    sns.barplot(x="IV", y="Feature", data=iv_df, palette="magma")
+    sns.barplot(x="IV", y="Feature", data=iv_df, palette="magma", hue="Feature", legend=False)
     plt.title("Feature Predictive Power (Information Value)")
     plt.axvline(x=0.02, color="gray", linestyle="--", label="Weak threshold")
     plt.axvline(x=0.1, color="blue", linestyle="--", label="Medium threshold")
@@ -184,6 +183,97 @@ def plot_gain_lift(y_true, y_pred):
     ax2.legend()
     ax2.grid(True, alpha=0.3)
 
+    plt.tight_layout()
+
+
+def outlier_report(df):
+    num_cols = df.select_dtypes(include=["float64", "int64"]).columns
+    outlier_data = []
+    for col in num_cols:
+        Q1 = df[col].quantile(0.25)
+        Q3 = df[col].quantile(0.75)
+        IQR = Q3 - Q1
+        lower = Q1 - 1.5 * IQR
+        upper = Q3 + 1.5 * IQR
+        outliers = df[(df[col] < lower) | (df[col] > upper)]
+        outlier_data.append(
+            {
+                "Feature": col,
+                "Lower Bound": round(lower, 2),
+                "Upper Bound": round(upper, 2),
+                "Outlier Count": len(outliers),
+                "Outlier %": round(100 * len(outliers) / len(df), 2),
+                "Min": round(df[col].min(), 2),
+                "Max": round(df[col].max(), 2),
+            }
+        )
+    return pd.DataFrame(outlier_data).sort_values("Outlier %", ascending=False)
+
+
+def plot_outlier_report(outlier_df):
+    fig, ax = plt.subplots(figsize=(12, 6))
+    top = outlier_df.head(15)
+    colors = ["coral" if v > 5 else "skyblue" for v in top["Outlier %"]]
+    ax.barh(top["Feature"], top["Outlier %"], color=colors)
+    ax.set_xlabel("Outlier Percentage (%)")
+    ax.set_title("Outlier Proportion by Feature (IQR method)")
+    ax.grid(True, axis="x", alpha=0.3)
+    plt.tight_layout()
+
+
+def plot_outlier_comparison(df, feature, target="default_flag"):
+    fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+    Q1 = df[feature].quantile(0.25)
+    Q3 = df[feature].quantile(0.75)
+    IQR = Q3 - Q1
+    lower = Q1 - 1.5 * IQR
+    upper = Q3 + 1.5 * IQR
+
+    sns.boxplot(x=target, y=feature, data=df, ax=axes[0], palette="Set2", hue=target, legend=False)
+    axes[0].axhline(y=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})")
+    axes[0].axhline(y=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})")
+    axes[0].set_title(f"{feature} Outliers by Default Status")
+    axes[0].legend()
+
+    sns.histplot(df[feature], kde=True, bins=50, ax=axes[1], color="steelblue")
+    axes[1].axvline(x=lower, color="red", linestyle="--", alpha=0.5, label=f"Lower fence ({lower:.1f})")
+    axes[1].axvline(x=upper, color="red", linestyle="--", alpha=0.5, label=f"Upper fence ({upper:.1f})")
+    axes[1].set_title(f"{feature} Distribution with Outlier Fences")
+    axes[1].legend()
+
+    plt.tight_layout()
+
+
+def monotonicity_score(woe_series):
+    vals = woe_series.values
+    n = len(vals)
+    if n < 2:
+        return 0.0
+    increases = sum(1 for i in range(1, n) if vals[i] > vals[i - 1])
+    decreases = sum(1 for i in range(1, n) if vals[i] < vals[i - 1])
+    total_directional = increases + decreases
+    if total_directional == 0:
+        return 1.0
+    return abs(increases - decreases) / total_directional
+
+
+def plot_woe_with_monotonicity(df, feature, target="default_flag"):
+    stats, iv_score = calculate_woe_iv(df, feature, target)
+    mono = monotonicity_score(stats["WoE"])
+
+    fig, ax1 = plt.subplots(figsize=(12, 6))
+    sns.barplot(x=stats.index, y=stats["Total"], color="skyblue", ax=ax1, alpha=0.6)
+    ax1.set_ylabel("Count", color="blue")
+    ax1.tick_params(axis="x", rotation=45)
+
+    ax2 = ax1.twinx()
+    sns.lineplot(x=stats.index, y=stats["WoE"], marker="o", color="red", ax=ax2)
+    ax2.set_ylabel("Weight of Evidence (WoE)", color="red")
+
+    mono_label = f"Monotonicity: {mono:.2f} ({'Strong' if mono > 0.8 else 'Moderate' if mono > 0.5 else 'Weak'})"
+    plt.title(f"WoE Trend: {feature}  |  IV: {iv_score:.4f}  |  {mono_label}")
+    plt.grid(True, axis="y", linestyle="--", alpha=0.7)
     plt.tight_layout()
 
 
